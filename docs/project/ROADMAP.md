@@ -136,8 +136,8 @@ ADR-005): muda o build, e entra uma API C na fronteira do componente.
       (`firmware/test/target`, #93)
 - [x] Variante de timing (#13/#14) como opção do Kconfig com `sdkconfig.timing`
 - [x] API pública em C (`esp32_logcat.h`) e o exemplo `examples/c_minimal` (#94)
-- [ ] CI na imagem `espressif/idf` fixada; `CLAUDE.md`, `CONVENTIONS`, ADR-005 e subagentes
-      sem `pio`
+- [x] CI na imagem `espressif/idf` fixada; `CLAUDE.md`, `CONVENTIONS`, ADR-005 e subagentes
+      sem `pio` (#95)
 - **Pronto quando:** CI verde sem PlatformIO e a demo gravada e logando na placa com `idf.py`.
 
 **Host: Rust (ADR-014, [PRD](../context/prd/rust-host.md))**

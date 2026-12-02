@@ -476,7 +476,7 @@ Os filtros da ferramenta combinam com tudo isto: `esp-logcat stream "*:W" > avis
 | Linhas do logcat | sim, com `\n` | sim (espelho), com `\r\n` |
 | `printf` e texto que não é log | não | sim |
 | Avisos `W LOGCAT` | sim | sim |
-| Abrir a porta reseta a placa? | não | não, se aberta com DTR/RTS soltos (o esp-logcat faz isso; o `idf.py monitor` só com `--no-reset`) |
+| Abrir a porta reseta a placa? | não | não, se aberta com DTR/RTS soltos (o esp-logcat faz isso; o `idf.py monitor` reseta, mesmo com `--no-reset`) |
 
 Use a **nativa** para o logcat. Use a **COM10** quando precisar do console completo
 (`esp-logcat stream --port COM10` também funciona) ou quando estiver gravando pela nativa.

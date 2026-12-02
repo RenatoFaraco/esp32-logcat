@@ -55,8 +55,9 @@ idf.py build
 idf.py -p COM10 flash   # ou a porta nativa (COM6): as duas gravam
 ```
 
-`idf.py monitor` reinicia a placa ao abrir a porta: na CH340K, RTS é o EN e DTR é o GPIO9
-(item 4). Para só olhar, `idf.py -p COMx monitor --no-reset`; para ler o logcat, o
+`idf.py monitor` reinicia a placa ao abrir a ponte CH340K, **mesmo com `--no-reset`**: ele abre
+a porta com RTS e DTR ativos e só depois os solta, e aqui RTS é o EN (item 4). Conferido em
+02/dez/2026 com a mesma sequência: banner da ROM e boot 136 → 137. Para só olhar, use o
 `esp-logcat` abaixo.
 
 Para acompanhar a placa, use a ferramenta do projeto, que já trata as armadilhas abaixo

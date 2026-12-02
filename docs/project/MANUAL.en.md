@@ -477,7 +477,7 @@ The tool's filters combine with all of this: `esp-logcat stream "*:W" > warnings
 | Logcat lines | yes, with `\n` | yes (mirror), with `\r\n` |
 | `printf` and text that is not a log | no | yes |
 | `W LOGCAT` notices | yes | yes |
-| Does opening the port reset the board? | no | no, if opened with DTR/RTS released (esp-logcat does that; `idf.py monitor` only with `--no-reset`) |
+| Does opening the port reset the board? | no | no, if opened with DTR/RTS released (esp-logcat does that; `idf.py monitor` resets it, even with `--no-reset`) |
 
 Use the **native** port for the logcat. Use **COM10** when you need the full console
 (`esp-logcat stream --port COM10` works too) or while flashing through the native port.
