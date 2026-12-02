@@ -8,8 +8,14 @@
 //! jump across a reconnect is not a loss. The first line of a new connection is still compared
 //! with the last one before it, only to catch a restart: on the native USB the reset drops the
 //! port, and the ROM banner is gone before the host can open it again.
+//!
+//! A restart of any ESP-IDF firmware is seen too, without lines of ours: by the ROM's `rst:` line,
+//! or by the clock of the ESP-IDF lines going back. Whatever shows it first tells it, once. The
+//! shared cases of this are in `conformance/restart_cases.tsv` (this host only, ADR-014).
 
+use alloc::borrow::ToOwned;
 use alloc::collections::VecDeque;
+use alloc::string::String;
 
 use crate::line::{Line, LogLine};
 
@@ -42,7 +48,7 @@ impl From<&LogLine> for Position {
 }
 
 /// Something that happened just before a line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
     /// Lines lost: the device's queue was full, or the wire.
     Gap {
@@ -69,10 +75,10 @@ pub enum Notice {
     },
     /// The device restarted.
     Restart {
-        /// The last line before.
-        from: Position,
-        /// The first line after.
-        to: Position,
+        /// Its number in the session, from 1.
+        number: u64,
+        /// What showed it.
+        cause: RestartCause,
     },
     /// In sequence, but the uptime went back: a corrupted line?
     UptimeBack {
@@ -87,6 +93,30 @@ pub enum Notice {
         from: u32,
         /// The odd one.
         to: u32,
+    },
+}
+
+/// What showed a restart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RestartCause {
+    /// The ROM's `rst:` line. Device text: escape it before showing it.
+    Rom {
+        /// Why the chip was reset.
+        reason: String,
+    },
+    /// The clock of the ESP-IDF lines went back.
+    Clock {
+        /// Milliseconds of the last line before.
+        from_ms: u64,
+        /// Milliseconds of the first line after.
+        to_ms: u64,
+    },
+    /// A line of ours.
+    Log {
+        /// The last line before.
+        from: Position,
+        /// The first line after.
+        to: Position,
     },
 }
 
@@ -124,6 +154,13 @@ pub struct Continuity {
     booted: bool,
     /// Recently reported lost: a late arrival undoes the loss.
     recent_lost: VecDeque<u32>,
+    /// The clock of the last ESP-IDF line. It starts before the `uptime` of ours (the bootloader
+    /// counts): they are never compared. It survives a reconnection.
+    last_idf_ms: Option<u64>,
+    /// No ESP-IDF line yet in this connection.
+    idf_reconnected: bool,
+    /// Something of a boot was seen: a ROM line is not the beginning of the log.
+    seen: bool,
 }
 
 impl Continuity {
@@ -143,6 +180,7 @@ impl Continuity {
             self.before_reconnect = Some(last);
         }
         self.recent_lost.clear();
+        self.idf_reconnected = true;
     }
 
     /// The splitter cut a line.
@@ -157,9 +195,55 @@ impl Continuity {
                 self.booted = true;
                 None
             }
-            Line::Log(line) => self.observe_log(line.into(), maybe_stale),
-            _ => None,
+            Line::Raw(text) => rom_reset(text).and_then(|reason| self.observe_rom(reason)),
+            Line::Log(line) => {
+                self.seen = true;
+                self.observe_log(line.into(), maybe_stale)
+            }
+            Line::Idf(line) => {
+                self.seen = true;
+                self.observe_idf(line.timestamp_ms)
+            }
+            Line::Invalid { .. } | Line::Reply(_) => {
+                self.seen = true;
+                None
+            }
         }
+    }
+
+    fn observe_rom(&mut self, reason: &str) -> Option<Notice> {
+        // A log may begin with a boot: that is not a restart. A connection was there before it.
+        let known = self.connected || self.seen;
+        self.seen = true;
+        self.last_idf_ms = None;
+        self.forget_our_lines();
+        known.then(|| {
+            self.restart(RestartCause::Rom {
+                reason: reason.to_owned(),
+            })
+        })
+    }
+
+    fn observe_idf(&mut self, now: u64) -> Option<Notice> {
+        let last = self.last_idf_ms.replace(now);
+        // Lines of two tasks may come a little out of order, but not across a reconnection.
+        let tolerance = if core::mem::take(&mut self.idf_reconnected) {
+            0
+        } else {
+            UPTIME_TOLERANCE_MS
+        };
+        let last = last.filter(|&last| went_back(last, now, tolerance))?;
+        self.forget_our_lines();
+        Some(self.restart(RestartCause::Clock {
+            from_ms: last,
+            to_ms: now,
+        }))
+    }
+
+    /// The restart is told: our first line after it does not tell it again.
+    fn forget_our_lines(&mut self) {
+        self.last = None;
+        self.before_reconnect = None;
     }
 
     fn observe_log(&mut self, line: Position, maybe_stale: bool) -> Option<Notice> {
@@ -169,16 +253,16 @@ impl Continuity {
         let Some(last) = last else {
             let before = self.before_reconnect.take()?;
             return (booted || restarted_meanwhile(before, line))
-                .then(|| self.restart(before, line));
+                .then(|| self.restart_by_line(before, line));
         };
         if booted {
-            return Some(self.restart(last, line));
+            return Some(self.restart_by_line(last, line));
         }
         let ahead = distance(last.seq, line.seq);
         let behind = distance(line.seq, last.seq);
         let went_back = uptime_went_back(last.uptime_ms, line.uptime_ms);
         if line.boot != last.boot || (ahead != 1 && went_back) {
-            return Some(self.restart(last, line));
+            return Some(self.restart_by_line(last, line));
         }
         if ahead == 1 {
             return went_back.then(|| {
@@ -195,7 +279,7 @@ impl Continuity {
         }
         if ahead > SEQ_MODULO / 2 {
             if line.uptime_ms < last.uptime_ms {
-                return Some(self.restart(last, line));
+                return Some(self.restart_by_line(last, line));
             }
             self.keep(last, last_maybe_stale); // trust the older one
             self.counters.seq_back += 1;
@@ -242,11 +326,29 @@ impl Continuity {
         Notice::Gap { lines, before_seq }
     }
 
-    fn restart(&mut self, from: Position, to: Position) -> Notice {
+    fn restart_by_line(&mut self, from: Position, to: Position) -> Notice {
+        // The same, the other way around.
+        self.last_idf_ms = None;
+        self.restart(RestartCause::Log { from, to })
+    }
+
+    fn restart(&mut self, cause: RestartCause) -> Notice {
         self.counters.restarts += 1;
         self.recent_lost.clear();
-        Notice::Restart { from, to }
+        Notice::Restart {
+            number: self.counters.restarts,
+            cause,
+        }
     }
+}
+
+/// The reason in a whole line like `rst:0x1 (POWERON),boot:0xc (SPI_FAST_FLASH_BOOT)`.
+fn rom_reset(text: &str) -> Option<&str> {
+    let (code, rest) = text.strip_prefix("rst:0x")?.split_once(" (")?;
+    let (reason, boot) = rest.split_once("),boot:0x")?;
+    let hex = |text: &str| text.starts_with(|digit: char| digit.is_ascii_hexdigit());
+    let whole = hex(code) && code.bytes().all(|digit| digit.is_ascii_hexdigit()) && hex(boot);
+    (whole && !reason.is_empty()).then_some(reason)
 }
 
 /// How far ahead `to` is, going around the modulo.
@@ -264,8 +366,13 @@ fn restarted_meanwhile(before: Position, line: Position) -> bool {
 }
 
 fn uptime_went_back(previous: u32, current: u32) -> bool {
-    if previous > u32::MAX - UPTIME_WRAP_MARGIN_MS && current < UPTIME_WRAP_MARGIN_MS {
+    went_back(previous.into(), current.into(), UPTIME_TOLERANCE_MS)
+}
+
+fn went_back(previous: u64, current: u64, tolerance_ms: u32) -> bool {
+    let before_the_wrap = u64::from(u32::MAX - UPTIME_WRAP_MARGIN_MS)..=u64::from(u32::MAX);
+    if before_the_wrap.contains(&previous) && current < u64::from(UPTIME_WRAP_MARGIN_MS) {
         return false; // 32-bit milliseconds wrap after about 49.7 days
     }
-    previous.saturating_sub(current) > UPTIME_TOLERANCE_MS
+    previous.saturating_sub(current) > u64::from(tolerance_ms)
 }

@@ -140,6 +140,13 @@ fn pipeline() {
     }
 }
 
+#[test]
+fn restarts() {
+    for cut in [usize::MAX, 1, 7] {
+        check("restart", |row| pipeline_case(row, cut));
+    }
+}
+
 /// The Python host puts the notice before the other lines of the same read.
 #[test]
 fn the_notice_of_a_cut_comes_right_before_its_line() {

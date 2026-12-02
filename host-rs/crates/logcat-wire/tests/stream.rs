@@ -11,7 +11,7 @@ mod support;
 
 use std::fmt::Write as _;
 
-use logcat_wire::continuity::{Continuity, Counters, Notice, Position};
+use logcat_wire::continuity::{Continuity, Counters, Notice, Position, RestartCause};
 use logcat_wire::frame::{BlockState, Framer, Item};
 use logcat_wire::line::{InvalidReason, Level, Line, LogLine, classify, parse_log};
 use logcat_wire::reply::RequestId;
@@ -235,8 +235,11 @@ fn notices_carry_their_numbers() {
     assert_eq!(
         observe("2", "0", "30", false),
         Some(Notice::Restart {
-            from: position(1, 18, 3000),
-            to: position(2, 0, 30)
+            number: 1,
+            cause: RestartCause::Log {
+                from: position(1, 18, 3000),
+                to: position(2, 0, 30)
+            }
         })
     );
 }

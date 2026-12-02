@@ -19,6 +19,8 @@ TSV columns: name, steps, output, summary.
   the screen>; note:<kind>:<hex of its text>
 - summary: the text of the summary
 Lines starting with '#' are comments.
+
+Restarts are in restart_cases.tsv, which only the Rust host runs.
 """
 
 from pathlib import Path
@@ -105,22 +107,10 @@ STALE = "0000:000034 0000029110 I HEARTBEAT: tick 29, capture 12566 cycle"
 LIVE = "0000:000051 0000046160 I HEARTBEAT: tick 46"
 
 BOOT = capture("boot_esp32c3_rev4.log", {})
-TWO_BOOTS = capture(
-    "two_boots_esp32c3.log",
-    {
-        89: lost(42, 74),
-        91: lost(30, 106),
-        152: note("restart", "device restarted (boot 0000 seq 000110 -> boot 0000 seq 000000)"),
-        184: lost(42, 74),
-        186: lost(30, 106),
-    },
-)
-
 # (name, steps, output, summary)
 CASES = [
     # ---------------------------------------------------------------- captures of the board
     ("capture_boot", *BOOT, summary(logs=1, idf=52, raw=10)),
-    ("capture_two_boots", *TWO_BOOTS, summary(logs=77, idf=92, raw=20, lost=144, restarts=1)),
     # ---------------------------------------------------------------- lines and notices
     ("nothing", [], [], summary()),
     (
@@ -193,16 +183,6 @@ CASES = [
         summary(logs=2, seq_back=1),
     ),
     (
-        "restart_by_boot",
-        [feed(wire(log(9, 90, boot=7), log(0, 5, boot=8)))],
-        [
-            line(log(9, 90, boot=7)),
-            note("restart", "device restarted (boot 0007 seq 000009 -> boot 0008 seq 000000)"),
-            line(log(0, 5, boot=8)),
-        ],
-        summary(logs=2, restarts=1),
-    ),
-    (
         "overflow_comes_before_the_cut_line",
         [feed(b"x" * 1030 + b"\n" + wire("a"))],
         [
@@ -241,19 +221,6 @@ CASES = [
             line(log(9, 90)),
         ],
         summary(logs=2, invalid=1, reasons="torn 1", reconnects=1),
-    ),
-    (
-        "restart_while_disconnected",
-        ["connect", feed(wire(log(9, 9000))), "drop", "connect", feed(wire(log(0, 30)))],
-        [
-            "connect",
-            line(log(9, 9000)),
-            "drop",
-            "connect",
-            note("restart", "device restarted (boot 0000 seq 000009 -> boot 0000 seq 000000)"),
-            line(log(0, 30)),
-        ],
-        summary(logs=2, restarts=1, reconnects=1),
     ),
     # ---------------------------------------------------------------- the native port's FIFO
     (
