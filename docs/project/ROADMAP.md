@@ -145,10 +145,11 @@ ADR-005): muda o build, e entra uma API C na fronteira do componente.
       (Linux e Windows)
 - [x] `logcat-wire` passando em toda a `conformance/` (#96; mais quatro suítes: `classify`,
       `stream`, `frame`, `session`)
-- [ ] `ports` e `stream` com reconexão, DTR/RTS soltos na CH340K e linhas grudadas
+- [x] `ports` e `stream` com reconexão, DTR/RTS soltos na CH340K, linhas grudadas e filtros
+      `TAG:L` (#97)
 - [ ] Detecção de reinício: linha `rst:` da ROM (UART) e queda da porta + regressão do
       timestamp (USB-Serial-JTAG)
-- [ ] Filtros `TAG:L`, cores, `--save` e `replay`
+- [ ] Cores, `--save` e `replay`
 - [ ] `tui` com `ratatui`
 - [ ] `shell` e `dump` (CRC do bloco)
 - [ ] Host Rust oficial: Python aposentado, `host-rs/` → `host/`, binários nos releases

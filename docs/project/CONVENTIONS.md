@@ -112,6 +112,8 @@ Nunca logar segredos (senha de Wi-Fi, chaves, tokens).
   de novo e faça todos os lados passarem no mesmo commit. O host em Rust lê os mesmos arquivos.
   As suítes `classify`, `stream`, `frame` e `session` (#96) são só dos hosts: classificação ao
   vivo, continuidade do `seq`, blocos e arquivo de sessão.
+  `filter`, `screen` e `pipeline` (#97) também: filtros, linha na tela e o caminho inteiro, com
+  o texto dos avisos e do resumo, que é o mesmo nos dois hosts.
 - Sanitizers rodam no CI (Linux); o MinGW do Windows não tem o runtime. Teste que existe para
   pegar leitura fora do buffer, `bool` inválido ou corrida de dados só prova algo sob eles.
 

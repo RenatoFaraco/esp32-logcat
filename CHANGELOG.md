@@ -57,6 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Rust host: `esp-logcat ports` and `esp-logcat stream` (#97), with `TAG:L` filters, `--port`,
+  `--baud` and `--reset`. Same lines, notices and summary as the Python host. It reconnects,
+  follows a board to another COM number, and opens the CH340K bridge without resetting the board.
+  No colors, `--time` or `--save` yet (#99). Into a pipe it writes UTF-8 (the Python host uses the
+  system's code page). Three new shared suites: `filter`, `screen`, `pipeline`.
 - Rust host (ADR-014), first part (#96): the `host-rs/` workspace and `logcat-wire`, the wire
   format without I/O or dependencies (`no_std`). Four new shared suites in `conformance/`
   (`classify`, `stream`, `frame`, `session`), read by the Python host too. CI runs it on Linux
