@@ -4,7 +4,7 @@ Usage (repository root): python conformance/make_reply_cases.py
 
 The expectations below are written by hand from ADR-012; no parser is the oracle. The Python
 suite (host/tests/test_conformance.py) reads the generated file now; the C++ reply formatter
-(#27/#28) and the Go host (ADR-010) will read it too. Changing the reply format means changing
+(#27/#28) and the Rust host (ADR-014) read it too. Changing the reply format means changing
 ADR-012 and this file, regenerating the TSV and making every side pass again, in one commit.
 
 TSV columns: name, kind, line_hex, then per kind:

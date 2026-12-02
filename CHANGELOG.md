@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Rust host (ADR-014), first part (#96): the `host-rs/` workspace and `logcat-wire`, the wire
+  format without I/O or dependencies (`no_std`). Four new shared suites in `conformance/`
+  (`classify`, `stream`, `frame`, `session`), read by the Python host too. CI runs it on Linux
+  and Windows.
 - **Public C API, `esp32_logcat.h`** (#94, ADR-013 §3). A project (C or C++) starts the
   logcat with `esp32_logcat_init(NULL)`. It also gets `set_level`, `sync`, `set_uart_mirror`
   and `get_info`. The startup order the demo's `app_main` used to spell out (NVS and boot

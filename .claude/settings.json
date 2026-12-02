@@ -8,7 +8,8 @@
       "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; . 'C:\\Espressif\\tools\\Microsoft.v6.1.1.PowerShell_profile.ps1' *> \\$null; idf.py -C firmware/examples/demo build; exit \\$LASTEXITCODE\")",
       "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; . 'C:\\Espressif\\tools\\Microsoft.v6.1.1.PowerShell_profile.ps1' *> \\$null; idf.py -C firmware/examples/c_minimal build; exit \\$LASTEXITCODE\")",
       "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; . 'C:\\Espressif\\tools\\Microsoft.v6.1.1.PowerShell_profile.ps1' *> \\$null; idf.py -C firmware/test/target build; exit \\$LASTEXITCODE\")",
-      "Bash(host/.venv/Scripts/python -m pytest -q host *)"
+      "Bash(host/.venv/Scripts/python -m pytest -q host *)",
+      "Bash(cargo test -q --manifest-path host-rs/Cargo.toml)"
     ]
   }
 }
