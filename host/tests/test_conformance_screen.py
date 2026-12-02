@@ -99,7 +99,12 @@ def test_pipeline(row, cut):
 def test_the_captures_are_the_fixtures():
     """The cases carry the captured bytes: a changed fixture must not go unnoticed."""
     fixtures = CONFORMANCE.parent / "host" / "tests" / "fixtures"
-    steps = {row[0]: row[1] for row in load("pipeline")}
-    for name, file in (("boot", "boot_esp32c3_rev4"), ("two_boots", "two_boots_esp32c3")):
-        data = (fixtures / f"{file}.log").read_bytes()
-        assert steps[f"capture_{name}"] == "feed:" + data.hex()
+    steps = {row[0]: row[1] for suite in ("pipeline", "restart") for row in load(suite)}
+    for name, *files in (
+        ("boot", "boot_esp32c3_rev4"),
+        ("two_boots", "two_boots_esp32c3"),
+        ("en_reset_uart", "en_reset_esp32c3_uart"),
+        ("en_reset_usb", "en_reset_esp32c3_usb_before", "en_reset_esp32c3_usb_after"),
+    ):
+        feeds = [step for step in steps[f"capture_{name}"].split() if step.startswith("feed:")]
+        assert feeds == ["feed:" + (fixtures / f"{file}.log").read_bytes().hex() for file in files]

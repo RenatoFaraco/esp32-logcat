@@ -1,0 +1,7 @@
+0143:000984 0000876115 I HEARTBEAT: tick 876, capture 31952 cycles (max 48163), stack free 2188 B, writer 2128 B
+0143:000985 0000876115 W LOGCAT: 852 lines not sent to usb: no reader
+0143:000986 0000877115 I HEARTBEAT: tick 877, capture 38574 cycles (max 48163), stack free 2188 B, writer 2128 B
+0143:000987 0000878115 I HEARTBEAT: tick 878, capture 45705 cycles (max 48163), stack free 2188 B, writer 2128 B
+0143:000988 0000879114 I HEARTBEAT: tick 879, capture 43358 cycles (max 48163), stack free 2188 B, writer 2128 B
+0143:000989 0000880115 I HEARTBEAT: tick 880, capture 31850 cycles (max 48163), stack free 2188 B, writer 2128 B
+0143:000990 0000881114 I HEARTBEAT: tick 881, capture 38283 cycles (max 48163), stack free 2188 B, writer 2128 B

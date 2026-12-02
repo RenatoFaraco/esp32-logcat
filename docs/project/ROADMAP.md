@@ -147,8 +147,8 @@ ADR-005): muda o build, e entra uma API C na fronteira do componente.
       `stream`, `frame`, `session`)
 - [x] `ports` e `stream` com reconexão, DTR/RTS soltos na CH340K, linhas grudadas e filtros
       `TAG:L` (#97)
-- [ ] Detecção de reinício: linha `rst:` da ROM (UART) e queda da porta + regressão do
-      timestamp (USB-Serial-JTAG)
+- [x] Detecção de reinício: linha `rst:` da ROM e, onde ela não chega, queda da porta +
+      regressão do timestamp (#98)
 - [ ] Cores, `--save` e `replay`
 - [ ] `tui` com `ratatui`
 - [ ] `shell` e `dump` (CRC do bloco)

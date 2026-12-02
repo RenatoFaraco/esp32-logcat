@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use logcat_wire::continuity::{self, Continuity, Counters};
+use logcat_wire::continuity::{self, Continuity, Counters, RestartCause};
 use logcat_wire::fifo::Fifo;
 use logcat_wire::line::{Line, classify};
 use logcat_wire::splitter::{LineSplitter, MAX_PENDING};
@@ -214,13 +214,22 @@ fn describe(notice: continuity::Notice) -> Event {
                 format!("seq {seq:06} arrived after {after:06}{note}"),
             )
         }
-        Notice::Restart { from, to } => (
-            NoticeKind::Restart,
-            format!(
-                "device restarted (boot {:04} seq {:06} -> boot {:04} seq {:06})",
-                from.boot, from.seq, to.boot, to.seq
-            ),
-        ),
+        Notice::Restart { number, cause } => {
+            let why = match cause {
+                RestartCause::Rom { reason } => reason,
+                RestartCause::Clock { from_ms, to_ms } => {
+                    format!("timestamp went back ({from_ms} -> {to_ms} ms)")
+                }
+                RestartCause::Log { from, to } => format!(
+                    "boot {:04} seq {:06} -> boot {:04} seq {:06}",
+                    from.boot, from.seq, to.boot, to.seq
+                ),
+            };
+            (
+                NoticeKind::Restart,
+                format!("restart #{number} \u{b7} {why}"),
+            )
+        }
         Notice::UptimeBack { seq, by_ms } => (
             NoticeKind::UptimeBack,
             format!("uptime went back {by_ms} ms at seq {seq:06} (corrupted line?)"),

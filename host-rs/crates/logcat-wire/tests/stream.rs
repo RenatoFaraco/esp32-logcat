@@ -11,7 +11,7 @@ mod support;
 
 use std::fmt::Write as _;
 
-use logcat_wire::continuity::{Continuity, Counters, Notice, Position};
+use logcat_wire::continuity::{Continuity, Counters, Notice, Position, RestartCause};
 use logcat_wire::frame::{BlockState, Framer, Item};
 use logcat_wire::line::{InvalidReason, Level, Line, LogLine, classify, parse_log};
 use logcat_wire::reply::RequestId;
@@ -235,8 +235,11 @@ fn notices_carry_their_numbers() {
     assert_eq!(
         observe("2", "0", "30", false),
         Some(Notice::Restart {
-            from: position(1, 18, 3000),
-            to: position(2, 0, 30)
+            number: 1,
+            cause: RestartCause::Log {
+                from: position(1, 18, 3000),
+                to: position(2, 0, 30)
+            }
         })
     );
 }
@@ -315,7 +318,7 @@ impl Noise {
 
     /// Bytes that get deep into the parsers: pieces of real lines, then damage.
     fn line(&mut self) -> Vec<u8> {
-        const SEEDS: [&[u8]; 8] = [
+        const SEEDS: [&[u8]; 10] = [
             b"0042:000137 0000123456 W PRESSURE: reading out of range\n",
             b"I (253) APP: hello\n",
             b"\x1b[0;31mE (1) wifi: x\x1b[0m\n",
@@ -324,9 +327,11 @@ impl Noise {
             b"#END 4 1a2b3c4d\n",
             b"#BEGIN 4 nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn 0\n",
             b"# 2026-11-08T10:15:02.120 raw 303030\n",
+            b"ESP-ROM:esp32c3-api1-20210207\n",
+            b"rst:0x1 (POWERON),boot:0xc (SPI_FAST_FLASH_BOOT)\n",
         ];
-        let mut data = match self.next() % 9 {
-            8 => format!(
+        let mut data = match self.next() % 11 {
+            10 => format!(
                 "{:04}:{:06} {:010} I T: x\n",
                 self.next() % 3,
                 self.next() % 1_000_000,

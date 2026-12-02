@@ -91,6 +91,11 @@ host/.venv/Scripts/python scripts/serial_capture.py COM10 COM6 6 boot
 Consequência para o registro de boot (F7, #25): **apertar o botão de reset e cortar a energia
 geram o mesmo motivo** — o hardware não distingue. O reset pela USB nativa é distinguível.
 
+Onde a linha `rst:` chega também depende: no reset pela USB nativa o link não cai, e ela chega
+nas **duas** portas. No reset pelo EN ela chega só na CH340K; a porta nativa cai, e o host em Rust
+(#98) conta o reinício pela primeira linha que mostra o relógio, o `seq` ou o boot voltando.
+Medido em 02/dez/2026 (RTS da CH340K).
+
 **2. Reset pela USB nativa no Windows exige um truque**
 
 O driver `usbser.sys` só envia ao dispositivo o estado das linhas de controle quando o `DTR`
