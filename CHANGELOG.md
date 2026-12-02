@@ -57,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Rust host: restarts of any ESP-IDF firmware (#98), by the ROM's `rst:` line or by the timestamp
+  of the ESP-IDF lines going back, also after the port dropped. The notice is
+  `restart #N · REASON`, and `--reset` counts as one. The Python host is unchanged.
 - Rust host: `esp-logcat ports` and `esp-logcat stream` (#97), with `TAG:L` filters, `--port`,
   `--baud` and `--reset`. Same lines, notices and summary as the Python host. It reconnects,
   follows a board to another COM number, and opens the CH340K bridge without resetting the board.

@@ -48,7 +48,8 @@ rede) que o Python não teria.
 
 1. O host em Rust passa em toda a suíte de `conformance/`.
 2. Cobre todos os comandos do host Python (RH-1) e o `dump` (RH-6).
-3. Uma sessão gravada por um host é reproduzida pelo outro com a mesma tela e o mesmo resumo.
+3. Uma sessão gravada por um host é reproduzida pelo outro com a mesma tela e o mesmo resumo,
+   exceto os avisos e o contador de reinício, que só o Rust detecta por `rst:` e timestamp (RH-7).
 4. Instala e roda num PC sem Python.
 5. Um reset pelo botão é contado em `restarts` tanto pela UART quanto pela USB-Serial-JTAG (RH-7).
 
