@@ -47,13 +47,9 @@ impl PortInfo {
         self.location.is_some() && self.location == other.location
     }
 
-    /// Whether this is the port of that name. Windows ignores case (`com6`).
+    /// Whether this is the port of that name.
     pub(crate) fn is_named(&self, name: &str) -> bool {
-        if cfg!(windows) {
-            self.device.eq_ignore_ascii_case(name)
-        } else {
-            self.device == name
-        }
+        same_name(&self.device, name)
     }
 
     /// Whether the device can be told from others, so that it can be followed to another name.
@@ -62,11 +58,21 @@ impl PortInfo {
     }
 }
 
+/// Whether both are the name of one port. Windows ignores case (`com6`).
+pub(crate) fn same_name(one: &str, other: &str) -> bool {
+    if cfg!(windows) {
+        one.eq_ignore_ascii_case(other)
+    } else {
+        one == other
+    }
+}
+
 /// The ports of this computer.
 pub fn list() -> io::Result<Vec<PortInfo>> {
     let ports = serialport::available_ports().map_err(io::Error::from)?;
     Ok(ports
         .into_iter()
+        .filter(|port| !(cfg!(target_os = "macos") && is_dial_in(&port.port_name)))
         .map(|port| match port.port_type {
             SerialPortType::UsbPort(usb) => from_usb(port.port_name, usb),
             _ => PortInfo {
@@ -75,6 +81,11 @@ pub fn list() -> io::Result<Vec<PortInfo>> {
             },
         })
         .collect())
+}
+
+/// macOS lists each port twice: `cu.*`, the one to use, and `tty.*`, which waits for a carrier.
+fn is_dial_in(name: &str) -> bool {
+    name.starts_with("/dev/tty.")
 }
 
 fn from_usb(device: String, usb: UsbPortInfo) -> PortInfo {
@@ -153,6 +164,12 @@ mod tests {
         };
         assert!(!unknown.same_device(&unknown));
         assert!(!unknown.has_identity());
+    }
+
+    #[test]
+    fn the_second_name_of_a_port_on_macos() {
+        assert!(is_dial_in("/dev/tty.usbmodem1101"));
+        assert!(!is_dial_in("/dev/cu.usbmodem1101"));
     }
 
     fn usb(serial: &str) -> UsbPortInfo {

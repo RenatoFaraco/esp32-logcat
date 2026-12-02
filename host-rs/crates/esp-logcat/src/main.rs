@@ -2,14 +2,13 @@
 
 use std::io::{self, Write};
 use std::process::ExitCode;
-use std::time::Duration;
 
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use esp_logcat::filter::Filter;
 use esp_logcat::render;
-use esp_logcat::stream::{Flow, Stream};
-use logcat_serial::{Options, PortInfo, Stop, System, Transport, choose, list};
+use esp_logcat::stream::{Stream, follow};
+use logcat_serial::{Options, Stop, System, Transport, choose, list};
 
 const FILTER_HELP: &str = "\
 filters (like adb logcat; quote them in bash so * is not expanded):
@@ -20,8 +19,6 @@ Without *:L every other tag stays visible (default *:V). Lines without a tag (RO
 invalid lines) always pass. Filtering only hides lines: gaps and the summary count all of them.
 Keep \"LOGCAT:W\" when silencing everything: it shows the device's own loss reports.";
 
-/// How often a stop is looked for while nothing arrives.
-const TICK: Duration = Duration::from_millis(100);
 const USAGE: u8 = 2;
 /// The shell's code for a program ended by Ctrl+C.
 const INTERRUPTED: i32 = 130;
@@ -84,7 +81,7 @@ fn ports() -> io::Result<ExitCode> {
         text.push_str("no serial ports found\n");
     }
     for port in &ports {
-        text += &format!("{}\n", describe(port));
+        text += &format!("{}\n", render::port(port));
     }
     match io::stdout().lock().write_all(text.as_bytes()) {
         Err(error) if error.kind() != io::ErrorKind::BrokenPipe => Err(error),
@@ -92,46 +89,19 @@ fn ports() -> io::Result<ExitCode> {
     }
 }
 
-fn describe(port: &PortInfo) -> String {
-    let usb = port
-        .usb
-        .map_or("-".to_owned(), |(vid, pid)| format!("{vid:04X}:{pid:04X}"));
-    let serial = port
-        .serial_number
-        .as_ref()
-        .map(|number| format!("SER={number}"));
-    let kind = port
-        .is_native()
-        .then(|| "native USB-Serial-JTAG".to_owned());
-    let fields = [
-        Some(port.device.clone()),
-        Some(usb),
-        serial,
-        kind,
-        Some(port.description.clone()),
-    ];
-    let fields: Vec<String> = fields
-        .into_iter()
-        .flatten()
-        .filter(|field| !field.is_empty())
-        .collect();
-    // The description comes from the USB device.
-    render::escaped(&fields.join("  "))
-}
-
 fn stream(args: StreamArgs) -> io::Result<ExitCode> {
     let filter = match Filter::parse(&args.filters) {
         Ok(filter) => filter,
-        Err(error) => usage_error(&error.to_string()),
+        Err(error) => usage_error(&render::escaped(&error.to_string())),
     };
-    let port = match args.port {
+    let port = match args.port.filter(|port| !port.is_empty()) {
         Some(port) => port,
         None => {
             let ports = list()?;
             let Some(port) = choose(&ports) else {
                 complain("esp-logcat: cannot choose a port; use --port. Ports found:");
                 for port in &ports {
-                    complain(&format!("  {}", describe(port)));
+                    complain(&format!("  {}", render::port(port)));
                 }
                 if ports.is_empty() {
                     complain("  none");
@@ -155,27 +125,6 @@ fn stream(args: StreamArgs) -> io::Result<ExitCode> {
     drop(transport); // the port is closed before the summary
     stream.summary();
     result.map(|()| ExitCode::SUCCESS)
-}
-
-fn follow(
-    transport: &Transport,
-    stream: &mut Stream<impl Write, impl Write>,
-    stop: &Stop,
-) -> io::Result<()> {
-    while !stop.is_set() {
-        match transport.next(TICK) {
-            Ok(None) => {}
-            Ok(Some(event)) => {
-                if stream.take(event)? == Flow::Closed {
-                    break;
-                }
-            }
-            // The reader only ends when stopped, or by a bug of its own.
-            Err(_) if stop.is_set() => break,
-            Err(_) => return Err(io::Error::other("the serial reader ended")),
-        }
-    }
-    Ok(())
 }
 
 fn stop_on_ctrl_c(stop: Stop) -> io::Result<()> {

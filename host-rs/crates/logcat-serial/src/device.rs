@@ -39,6 +39,11 @@ impl Bus for System {
     }
 }
 
+/// Whether nothing came in time. A timeout of the system is not that: it has its own code.
+fn is_idle(error: &io::Error) -> bool {
+    error.kind() == ErrorKind::TimedOut && error.raw_os_error().is_none()
+}
+
 /// An open port.
 pub struct Device(Box<dyn SerialPort>);
 
@@ -47,7 +52,7 @@ impl Link for Device {
         match self.0.read(buffer) {
             Ok(0) => Err(ErrorKind::UnexpectedEof.into()),
             Ok(count) => Ok(count),
-            Err(error) if error.kind() == ErrorKind::TimedOut => {
+            Err(error) if is_idle(&error) => {
                 // A removed device may look idle to read(): it fails here first.
                 self.0.bytes_to_read()?;
                 Ok(0)
@@ -63,5 +68,19 @@ impl Link for Device {
 
     fn set_rts(&mut self, on: bool) -> io::Result<()> {
         Ok(self.0.write_request_to_send(on)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_timeout_of_the_system_is_not_idleness() {
+        assert!(is_idle(&ErrorKind::TimedOut.into()));
+        assert!(!is_idle(&ErrorKind::Interrupted.into()));
+        // ERROR_SEM_TIMEOUT, ETIMEDOUT on Linux.
+        let system = io::Error::from_raw_os_error(if cfg!(windows) { 121 } else { 110 });
+        assert!(!is_idle(&system));
     }
 }

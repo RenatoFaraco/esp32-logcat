@@ -1,12 +1,19 @@
 //! `stream` with fake outputs, and the program itself where it needs no port.
-#![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
+#![allow(
+    missing_docs,
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 use std::io::{self, ErrorKind, Write};
 use std::process::{Command, Output};
+use std::time::Duration;
 
 use esp_logcat::filter::Filter;
-use esp_logcat::stream::{Flow, Stream};
-use logcat_serial::{Event, Waiting};
+use esp_logcat::render;
+use esp_logcat::stream::{Flow, Stream, follow};
+use logcat_serial::{Bus, Event, Link, Options, PortInfo, Stop, Transport, Waiting};
 
 const DEVICE: &[u8] =
     b"0000:000001 0000000010 I APP: hi\r\n0000:000003 0000000020 W PRESSURE: [bold]\r\n";
@@ -132,6 +139,113 @@ fn without_a_place_for_notices_the_lines_go_on() {
     assert_eq!(out, b"a\n");
 }
 
+/// A port that gives some chunks and then stops everything, or breaks.
+struct Script {
+    chunks: usize,
+    stop: Option<Stop>,
+}
+
+impl Bus for Script {
+    type Link = Self;
+
+    fn ports(&mut self) -> Vec<PortInfo> {
+        Vec::new()
+    }
+
+    fn open(&mut self, _: &str, _: u32) -> io::Result<Self> {
+        Ok(Self {
+            chunks: self.chunks,
+            stop: self.stop.take(),
+        })
+    }
+}
+
+impl Link for Script {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.chunks == 0 {
+            match &self.stop {
+                Some(stop) => stop.set(),
+                None => panic!("a bug in the reader"),
+            }
+            return Ok(0);
+        }
+        self.chunks -= 1;
+        buffer[..2].copy_from_slice(b"a\n");
+        Ok(2)
+    }
+
+    fn set_dtr(&mut self, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn set_rts(&mut self, _: bool) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn start(chunks: usize, stop: &Stop, breaks: bool) -> Transport {
+    let bus = Script {
+        chunks,
+        stop: (!breaks).then(|| stop.clone()),
+    };
+    let options = Options {
+        port: "COM6".to_owned(),
+        baud: 115_200,
+        reset: false,
+    };
+    Transport::start(bus, options, stop.clone()).unwrap()
+}
+
+#[test]
+fn what_was_received_before_a_stop_is_shown() {
+    let stop = Stop::default();
+    let transport = start(100, &stop, false);
+    for _ in 0..1000 {
+        if stop.is_set() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(stop.is_set());
+    let mut out = Vec::new();
+    let mut stream = Stream::new(Filter::default(), &mut out, io::sink());
+    follow(&transport, &mut stream, &stop).unwrap();
+    assert_eq!(out, b"a\n".repeat(100));
+}
+
+#[test]
+fn a_closed_pipe_ends_the_following() {
+    let stop = Stop::default();
+    let transport = start(5, &stop, false);
+    let mut stream = Stream::new(Filter::default(), Broken(ErrorKind::BrokenPipe), io::sink());
+    follow(&transport, &mut stream, &stop).unwrap();
+}
+
+#[test]
+fn a_reader_that_ends_by_itself_is_an_error() {
+    let stop = Stop::default();
+    let transport = start(1, &stop, true);
+    let mut out = Vec::new();
+    let mut stream = Stream::new(Filter::default(), &mut out, io::sink());
+    assert!(follow(&transport, &mut stream, &stop).is_err());
+    assert_eq!(out, b"a\n");
+}
+
+#[test]
+fn the_text_of_a_port_is_escaped() {
+    let port = PortInfo {
+        device: "COM6".to_owned(),
+        usb: Some((0x303A, 0x1001)),
+        serial_number: Some("80:53:E0:0A:5D:AC".to_owned()),
+        location: None,
+        description: "USB\x1b[31m".to_owned(),
+    };
+    assert_eq!(
+        render::port(&port),
+        "COM6  303A:1001  SER=80:53:E0:0A:5D:AC  native USB-Serial-JTAG  USB\\x1b[31m"
+    );
+}
+
 fn program(arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_esp-logcat"))
         .args(arguments)
@@ -143,6 +257,7 @@ fn program(arguments: &[&str]) -> Output {
 fn usage_errors_exit_with_2() {
     for (arguments, text) in [
         (&["stream", "*:F"][..], "no F (fatal) level"),
+        (&["stream", "a:b\x1b]0;x\x07:W"], "a:b\\x1b]0;x\\x07:W"),
         (&["stream", "--reset", "a:b:W"], "a tag cannot contain ':'"),
         (&["stream", "--baud", "0"], "--baud"),
         (&["stream", "--nope"], "--nope"),

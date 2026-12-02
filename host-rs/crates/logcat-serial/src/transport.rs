@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crate::ports::PortInfo;
+use crate::ports::{PortInfo, same_name};
 
 const RETRY_INTERVAL: Duration = Duration::from_millis(500);
 const RESET_PULSE: Duration = Duration::from_millis(200);
@@ -48,6 +48,13 @@ pub enum Waiting {
     Busy(String),
     /// That name was given to another device.
     Reused(String),
+    /// It does not open for another reason.
+    Failed {
+        /// Its name.
+        port: String,
+        /// The system's error. Not ours: escape it before showing it.
+        reason: String,
+    },
 }
 
 impl fmt::Display for Event {
@@ -73,6 +80,9 @@ impl fmt::Display for Event {
                 out,
                 "waiting for the device: {port} now belongs to another device"
             ),
+            Self::Waiting(Waiting::Failed { port, reason }) => {
+                write!(out, "waiting for {port}: {reason}")
+            }
         }
     }
 }
@@ -280,21 +290,31 @@ impl<B: Bus> Reader<B> {
     fn try_connect(&mut self) -> Result<(B::Link, Event), Waiting> {
         let ports = self.bus.ports();
         let name = self.where_is_it(&ports)?;
-        let Ok(link) = self.bus.open(&name, self.options.baud) else {
-            // The system's error is in its own language, and Windows has one for both: the list
-            // tells them apart.
-            return Err(if ports.iter().any(|port| port.is_named(&name)) {
-                Waiting::Busy(name)
-            } else {
-                Waiting::Absent(name)
-            });
+        let link = match self.bus.open(&name, self.options.baud) {
+            Ok(link) => link,
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                return Err(Waiting::Failed {
+                    port: name,
+                    reason: error.to_string(),
+                });
+            }
+            // `serialport` has one kind for both: the list tells them apart.
+            Err(_) if ports.iter().any(|port| port.is_named(&name)) => {
+                return Err(Waiting::Busy(name));
+            }
+            Err(_) => return Err(Waiting::Absent(name)),
         };
         if self.identity.is_none() {
-            self.identity = ports.into_iter().find(|port| port.is_named(&name));
+            // Listed again: it may have shown up since.
+            self.identity = self
+                .bus
+                .ports()
+                .into_iter()
+                .find(|port| port.is_named(&name));
         }
         let was = std::mem::replace(&mut self.current, name.clone());
         let connected = Event::Connected {
-            was: (was != name).then_some(was),
+            was: (!same_name(&was, &name)).then_some(was),
             port: name,
         };
         Ok((link, connected))
@@ -308,7 +328,10 @@ impl<B: Bus> Reader<B> {
         let Some(identity) = self.identity.as_ref().filter(|port| port.has_identity()) else {
             return Ok(requested.clone());
         };
-        if let Some(port) = ports.iter().find(|port| identity.same_device(port)) {
+        // A device may have two ports: the same one, if it is there.
+        let mut found = ports.iter().filter(|port| identity.same_device(port));
+        let same = found.clone().find(|port| port.is_named(&self.current));
+        if let Some(port) = same.or_else(|| found.next()) {
             return Ok(port.device.clone());
         }
         if ports.iter().any(|port| port.is_named(requested)) {

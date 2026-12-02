@@ -2,12 +2,16 @@
 //! grep friendly); notices and the summary to another.
 
 use std::io::{self, ErrorKind, Write};
+use std::time::Duration;
 
-use logcat_serial::Event as Input;
+use logcat_serial::{Event as Input, Stop, Transport};
 
 use crate::filter::Filter;
 use crate::pipeline::{Event, NoticeKind, Pipeline};
 use crate::render;
+
+/// How often a stop is looked for while nothing arrives.
+const TICK: Duration = Duration::from_millis(100);
 
 /// Whether the stream goes on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,12 +60,6 @@ impl<O: Write, E: Write> Stream<O, E> {
         self.show(events)
     }
 
-    /// The input ended: shows what is left.
-    pub fn finish(&mut self) -> io::Result<Flow> {
-        let events = self.pipeline.finish();
-        self.show(events)
-    }
-
     /// Prints the summary. It counts the hidden lines too.
     pub fn summary(&mut self) {
         let mut text = self.pipeline.summary();
@@ -102,5 +100,27 @@ impl<O: Write, E: Write> Stream<O, E> {
     fn say(&mut self, text: &str) {
         let _ = self.err.write_all(format!("{text}\n").as_bytes());
         let _ = self.err.flush();
+    }
+}
+
+/// Shows what a transport gives, until it is stopped or the output is closed. After a stop, what
+/// was already received still comes out.
+pub fn follow(
+    transport: &Transport,
+    stream: &mut Stream<impl Write, impl Write>,
+    stop: &Stop,
+) -> io::Result<()> {
+    loop {
+        match transport.next(TICK) {
+            Ok(Some(event)) => {
+                if stream.take(event)? == Flow::Closed {
+                    return Ok(());
+                }
+            }
+            // The reader only ends when stopped, or by a bug of its own.
+            Ok(None) | Err(_) if stop.is_set() => return Ok(()),
+            Ok(None) => {}
+            Err(_) => return Err(io::Error::other("the serial reader ended")),
+        }
     }
 }

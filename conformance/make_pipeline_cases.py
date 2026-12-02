@@ -269,6 +269,12 @@ CASES = [
         summary(raw=2, invalid=1, reasons="torn 1"),
     ),
     (
+        "a_glued_header_with_a_bad_level_is_not_a_line",
+        ["connect", feed((STALE + LIVE.replace(" I ", " ? ")).encode() + b"\r\n")],
+        ["connect", line(STALE + LIVE.replace(" I ", " ? "))],
+        summary(logs=1),
+    ),
+    (
         "gap_after_the_live_tail_is_a_loss",
         ["connect", feed(b"0000:000034 0000029" + wire(log(51, 46160), log(60, 47160)))],
         [

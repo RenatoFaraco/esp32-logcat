@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use logcat_serial::PortInfo;
 use logcat_wire::line::{IdfLine, Line, LogLine};
 use logcat_wire::reply::Reply;
 use unicode_general_category::{GeneralCategory, get_general_category};
@@ -43,6 +44,35 @@ pub fn line(line: &Line) -> String {
 #[must_use]
 pub fn notice(text: &str) -> String {
     format!("-- {} --", escaped(text))
+}
+
+/// A port, for a list of them.
+#[must_use]
+pub fn port(port: &PortInfo) -> String {
+    let usb = port
+        .usb
+        .map_or("-".to_owned(), |(vid, pid)| format!("{vid:04X}:{pid:04X}"));
+    let serial = port
+        .serial_number
+        .as_ref()
+        .map(|number| format!("SER={number}"));
+    let kind = port
+        .is_native()
+        .then(|| "native USB-Serial-JTAG".to_owned());
+    let fields = [
+        Some(port.device.clone()),
+        Some(usb),
+        serial,
+        kind,
+        Some(port.description.clone()),
+    ];
+    let fields: Vec<String> = fields
+        .into_iter()
+        .flatten()
+        .filter(|field| !field.is_empty())
+        .collect();
+    // The description comes from the USB device.
+    escaped(&fields.join("  "))
 }
 
 /// Any text that did not come from this program.

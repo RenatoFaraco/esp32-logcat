@@ -1,6 +1,7 @@
 //! The transport on a fake bus: no port, no clock.
 
 use std::collections::{HashMap, VecDeque};
+use std::time::Instant;
 
 use super::*;
 
@@ -8,6 +9,10 @@ use super::*;
 struct State {
     ports: Vec<PortInfo>,
     busy: Vec<String>,
+    /// Opening fails with this error, which is not about being absent or busy.
+    open_error: Option<&'static str>,
+    /// The ports once one is opened.
+    ports_after_open: Option<Vec<PortInfo>>,
     /// What each read of a port gives; when it ends, the transport is stopped.
     reads: HashMap<String, VecDeque<io::Result<Vec<u8>>>>,
     opened: Vec<String>,
@@ -79,9 +84,15 @@ impl Bus for Fake {
     fn open(&mut self, name: &str, baud: u32) -> io::Result<FakeLink> {
         assert_eq!(baud, 115_200);
         self.with(|state| {
-            let there = state.ports.iter().any(|port| port.device == name);
+            if let Some(text) = state.open_error {
+                return Err(io::Error::other(text));
+            }
+            if let Some(ports) = state.ports_after_open.take() {
+                state.ports = ports;
+            }
+            let there = state.ports.iter().any(|port| port.is_named(name));
             if !there || state.busy.iter().any(|busy| busy == name) {
-                return Err(io::Error::other("Acesso negado."));
+                return Err(io::Error::new(io::ErrorKind::NotFound, "Acesso negado."));
             }
             state.opened.push(name.to_owned());
             state.open_links += 1;
@@ -293,6 +304,50 @@ fn a_port_in_the_list_that_does_not_open_is_busy() {
 }
 
 #[test]
+fn another_error_is_shown_as_it_is() {
+    let fake = Fake::new(&[native("COM6", MAC)]);
+    fake.with(|state| {
+        state.open_error = Some("bad baud rate");
+        state.on_pause.insert(2, |state| state.open_error = None);
+    });
+    assert_eq!(
+        words(&fake.run("COM6", false)),
+        ["waiting for COM6: bad baud rate", "connected to COM6"]
+    );
+}
+
+#[test]
+fn a_port_that_shows_up_while_opening_is_followed() {
+    let fake = Fake::new(&[]);
+    fake.reads("COM6", vec![gone()]);
+    fake.with(|state| {
+        state.ports_after_open = Some(vec![native("COM6", MAC)]);
+        state
+            .on_pause
+            .insert(1, |state| state.ports = vec![native("COM7", MAC)]);
+    });
+    let events = fake.run("COM6", false);
+    assert_eq!(words(&events)[2..], ["connected to COM7 (was COM6)"]);
+}
+
+#[test]
+fn of_two_ports_of_a_device_the_same_one_is_taken() {
+    let fake = Fake::new(&[bridge("COM4", "1-3"), bridge("COM5", "1-3")]);
+    fake.reads("COM5", vec![gone()]);
+    fake.run("COM5", false);
+    assert_eq!(fake.with(|state| state.opened.clone()), ["COM5", "COM5"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_name_in_another_case_is_not_a_change() {
+    let fake = Fake::new(&[native("COM6", MAC)]);
+    fake.reads("com6", vec![gone()]);
+    let events = fake.run("com6", false);
+    assert_eq!(words(&events)[2..], ["connected to COM6"]);
+}
+
+#[test]
 fn each_reason_to_wait_is_reported() {
     let fake = Fake::new(&[]);
     fake.with(|state| {
@@ -415,6 +470,15 @@ fn dropping_the_transport_ends_a_reader_with_a_full_queue() {
             was: None
         })
     );
+    // The queue has QUEUE chunks and the reader waits with one more.
+    let full = || fake.with(|state| state.reads["COM6"].len() == QUEUE - 1);
+    for _ in 0..1000 {
+        if full() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(full(), "the queue did not fill");
     drop(transport); // would hang here
     assert_eq!(fake.with(|state| state.open_links), 0);
 }
@@ -437,8 +501,16 @@ fn the_end_of_the_reader_is_seen() {
 fn a_stop_ends_a_wait() {
     let stop = Stop::default();
     let other = stop.clone();
-    let waiter = thread::spawn(move || other.wait(Duration::from_secs(60)));
+    let (started, waiting) = sync_channel(1);
+    let waiter = thread::spawn(move || {
+        let start = Instant::now();
+        started.send(()).unwrap();
+        other.wait(Duration::from_secs(20));
+        start.elapsed()
+    });
+    waiting.recv().unwrap();
+    thread::sleep(Duration::from_millis(100)); // most likely waiting by now
     stop.set();
-    waiter.join().unwrap();
+    assert!(waiter.join().unwrap() < Duration::from_secs(10));
     assert!(stop.is_set());
 }
