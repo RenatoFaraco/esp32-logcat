@@ -4,7 +4,7 @@ Usage (repository root): python conformance/make_line_cases.py
 
 The expectations below are written by hand from wire-format §1 (ADR-006, ADR-007); neither parser is
 the oracle. The C++ suite (firmware/test/test_conformance) and the Python suite
-(host/tests/test_conformance.py) read the generated file, and the Go host (ADR-010) will too.
+(host/tests/test_conformance.py) read the generated file, and the Rust host (ADR-014) too.
 Changing the line format means changing this file, regenerating the TSV, and making both
 parsers pass again, in the same commit (CLAUDE.md).
 

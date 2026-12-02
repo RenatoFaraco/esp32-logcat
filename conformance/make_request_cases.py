@@ -4,7 +4,7 @@ Usage (repository root): python conformance/make_request_cases.py
 
 The expectations below are written by hand from the spec; no parser is the oracle. The C++
 command parser (firmware/test/test_command_parser) reads the generated file now and the Rust
-firmware (ADR-011) will read it too. The host only writes requests, so the Python suite just
+host (ADR-014, host-rs) reads it too. The Python host only writes requests, so its suite just
 checks that the committed file is what this script writes.
 
 TSV columns: name, status, line_hex, id, kind, tag, level

@@ -276,6 +276,7 @@ Choose the tests relevant to the modified components.
 | Host application | `cd host && pytest` |
 | Host lint | `cd host && ruff check .` |
 | Host formatting | `cd host && ruff format --check .` |
+| Rust host | `cd host-rs && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
 
 ### Testing expectations
 
@@ -305,6 +306,7 @@ The current CI pipeline covers:
 - ThreadSanitizer.
 - Python tests.
 - Python linting and formatting.
+- Rust formatting, clippy and tests (Linux and Windows).
 - GitHub issue form and workflow validation.
 
 All applicable CI checks should pass before a pull request is merged.

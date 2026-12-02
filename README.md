@@ -73,7 +73,8 @@ Log line format:
 
 ```
 firmware/   ESP-IDF component (core + adapters), demo app (examples/demo), core tests (test/host)
-host/       esp-logcat Python CLI
+host/       esp-logcat Python CLI (fixes only)
+host-rs/    the Rust host that replaces it (ADR-014), in progress
 docs/       project/: manuals, conventions, roadmap; context/: PRD, architecture, hardware,
             ADRs (Portuguese, except the English manual). Index in docs/README.md
 ```

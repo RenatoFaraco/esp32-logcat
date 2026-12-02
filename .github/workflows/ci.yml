@@ -150,3 +150,34 @@ jobs:
 
       - name: Tests
         run: pytest
+
+  host-rs:
+    # Windows too: that is where the serial behavior lives (docs/context/hardware.md).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: host-rs
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: Formatting
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: logcat-wire stays no_std (ADR-014)
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add riscv32imc-unknown-none-elf
+          cargo build --locked -p logcat-wire --target riscv32imc-unknown-none-elf

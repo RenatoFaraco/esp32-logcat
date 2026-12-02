@@ -16,6 +16,7 @@ arquivos, **não** roda git e **não** tenta corrigir nada.
    (eles nem aparecem fora do Linux); rodam só no CI. Se pedirem, explique isso em vez de tentar.
 2. Testes do host:
    `host/.venv/Scripts/python -m pytest -q host`
+   Host em Rust: `cargo test -q --manifest-path host-rs/Cargo.toml`
 3. Build do alvo (ESP-IDF 6.1.1, ADR-013) — **só** se o pedido mandar, ou se o pedido disser
    que mudaram `firmware/components/`, `firmware/examples/demo/` ou `firmware/examples/c_minimal/` (código, `CMakeLists.txt`,
    `sdkconfig.defaults`, `sdkconfig.timing`, `idf_component.yml`), `firmware/test/target/` ou
@@ -31,7 +32,7 @@ arquivos, **não** roda git e **não** tenta corrigir nada.
    Se `firmware/test/target/` mudou, compile também o app de teste na placa: o mesmo comando
    com `idf.py -C firmware/test/target build`. Só compile: gravar e rodar na placa não é com você.
 
-Rode 1 e 2 sempre (os dois, mesmo que um falhe). Não use `cd`, `-v`/`-vvv` nem pipes que
+Rode 1 e 2 sempre (tudo, mesmo que um falhe). Não use `cd`, `-v`/`-vvv` nem pipes que
 escondam o código de saída. Só repita com `-v` se a saída não mostrar a causa da falha.
 
 ## Como ler a saída
@@ -46,7 +47,7 @@ escondam o código de saída. Só repita com `-v` se a saída não mostrar a cau
 
 ## Formato da resposta (máximo ~30 linhas)
 Se tudo passar, uma linha só:
-`✅ núcleo: N/N suítes · pytest: M passed · esp32c3: não rodado (ou: build OK, RAM x%, Flash y%)`
+`✅ núcleo: N/N suítes · pytest: M passed · cargo: K passed · esp32c3: não rodado (ou: build OK, RAM x%, Flash y%)`
 
 Se algo falhar:
 ```

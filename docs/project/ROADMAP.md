@@ -141,9 +141,10 @@ ADR-005): muda o build, e entra uma API C na fronteira do componente.
 - **Pronto quando:** CI verde sem PlatformIO e a demo gravada e logando na placa com `idf.py`.
 
 **Host: Rust (ADR-014, [PRD](../context/prd/rust-host.md))**
-- [ ] Workspace `host-rs/` (`logcat-wire`, `logcat-serial`, `esp-logcat`) e job Rust no CI
+- [x] Workspace `host-rs/` (`logcat-wire`, `logcat-serial`, `esp-logcat`) e job Rust no CI
       (Linux e Windows)
-- [ ] `logcat-wire` passando em toda a `conformance/`
+- [x] `logcat-wire` passando em toda a `conformance/` (#96; mais quatro suítes: `classify`,
+      `stream`, `frame`, `session`)
 - [ ] `ports` e `stream` com reconexão, DTR/RTS soltos na CH340K e linhas grudadas
 - [ ] Detecção de reinício: linha `rst:` da ROM (UART) e queda da porta + regressão do
       timestamp (USB-Serial-JTAG)

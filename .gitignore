@@ -41,3 +41,6 @@ desktop.ini
 # --- Claude Code: personal overrides stay local ---
 .claude/settings.local.json
 
+
+# Rust host (ADR-014)
+host-rs/target/

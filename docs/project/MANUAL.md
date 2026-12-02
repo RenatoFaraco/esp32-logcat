@@ -343,7 +343,9 @@ resumo conta as perdas das duas rajadas (`lost 144`) e o reinício (`restarts 1`
 - O arquivo pode vir do `esp-logcat stream > arquivo` (no PowerShell 5.1 ele sai em UTF-16, e o
   `replay` lê assim mesmo), de um `cmd /c "... > arquivo"`, de uma captura da serial ou,
   quando existir, do `dump` da flash (M5).
-- `-` no lugar do arquivo lê do stdin: `type sessao.log | esp-logcat replay - "*:W"`.
+- `-` no lugar do arquivo lê do stdin: `type captura.log | esp-logcat replay - "*:W"`.
+  Sessão do `--save`: passe o caminho direto. No PowerShell, o `type` e o `>` reescrevem as
+  quebras de linha, e um cabeçalho com CRLF não é mais sessão (vira log comum, sem filtro).
 - O arquivo é lido de uma vez, sem o ritmo original. Um arquivo salvo com `stream --time`
   também é lido: a coluna de hora é descartada (mostrá-la de volta chega com a #21).
 - `--lenient` aceita linhas editadas à mão: a mensagem vazia que perdeu o espaço (`TAG:`

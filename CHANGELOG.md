@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Rust host (ADR-014), first part (#96): the `host-rs/` workspace and `logcat-wire`, the wire
+  format without I/O or dependencies (`no_std`). Four new shared suites in `conformance/`
+  (`classify`, `stream`, `frame`, `session`), read by the Python host too. CI runs it on Linux
+  and Windows.
 - **Public C API, `esp32_logcat.h`** (#94, ADR-013 §3). A project (C or C++) starts the
   logcat with `esp32_logcat_init(NULL)`. It also gets `set_level`, `sync`, `set_uart_mirror`
   and `get_info`. The startup order the demo's `app_main` used to spell out (NVS and boot
@@ -127,6 +131,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `esp-logcat replay` reads session files as wire-format §4 says (#96): a header with CRLF does
+  not make a session; a device line that starts with `HH:MM:SS.mmm ` keeps those bytes (13 were
+  cut); saved notices of computed kinds (`gap`...) and `raw` records with uppercase or spaced
+  hex, or with a damaged time, are ignored.
+- `esp-logcat shell`, after a dump block lost or given up on (#96): the next line may open
+  another block (it depended on how the bytes were cut), and a torn line after the content
+  is no longer dropped when the connection falls.
 - The flash store's snapshot said "mounted" before it was mounted: the zeroed slot read as
   `MountResult::Mounted`. It now starts as not mounted (#94).
 

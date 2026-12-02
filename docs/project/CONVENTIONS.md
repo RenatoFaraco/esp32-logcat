@@ -87,6 +87,13 @@ Nunca logar segredos (senha de Wi-Fi, chaves, tokens).
 - Lógica (parser, filtros) em funções puras, sem I/O → testáveis sem placa.
 - Ambiente: `.venv` dentro de `host/`, nunca commitado.
 
+### Rust (host-rs)
+
+- Versão fixada em `host-rs/rust-toolchain.toml`; `cargo fmt` e `cargo clippy` sem avisos.
+- `unsafe` proibido. `unwrap`, `expect`, `panic!` e índice direto, só em testes: entrada da placa
+  nunca causa pânico.
+- `logcat-wire` é `no_std` + `alloc`, sem dependências (ADR-014 §7; o CI compila para RISC-V).
+
 ## 5. Testes
 
 | Onde | Ferramenta | Comando |
@@ -96,13 +103,15 @@ Nunca logar segredos (senha de Wi-Fi, chaves, tokens).
 | Núcleo C++ sob TSan | Unity + sanitizer | o mesmo com o preset `tsan` (só Linux/CI) |
 | Adaptadores na placa (LittleFS, NVS) | app de teste do IDF + Unity | `cd firmware/test/target && idf.py -p COMx flash monitor` (pela CH340K; formata a partição `logs`) |
 | Host | pytest | `cd host && pytest` |
+| Host em Rust | cargo | `cd host-rs && cargo test` |
 
 - **Casos compartilhados do formato (`conformance/`):** `make_line_cases.py` escreve à mão o
   esperado de cada linha (wire-format §1) e gera `line_cases.tsv`, lido por `test_conformance` (C++,
   parser + ida e volta pelo formatter) e por `host/tests/test_conformance.py` (Python,
   `assume_log=True`). Nenhum parser é o oráculo. Mudou o formato: edite o gerador, gere o TSV
-  de novo e faça os dois lados passarem no mesmo commit. O host em Rust (ADR-014) lerá o mesmo
-  arquivo.
+  de novo e faça todos os lados passarem no mesmo commit. O host em Rust lê os mesmos arquivos.
+  As suítes `classify`, `stream`, `frame` e `session` (#96) são só dos hosts: classificação ao
+  vivo, continuidade do `seq`, blocos e arquivo de sessão.
 - Sanitizers rodam no CI (Linux); o MinGW do Windows não tem o runtime. Teste que existe para
   pegar leitura fora do buffer, `bool` inválido ou corrida de dados só prova algo sob eles.
 

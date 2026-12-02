@@ -106,6 +106,7 @@ def events(
     since_connect: int | None = None
     first_line = True
     session = False
+    head = b""  # a file's first bytes, before the splitter: a header with CRLF is not one
     save_failure_reported = False
 
     def save_failure() -> Iterator[Event]:
@@ -148,14 +149,14 @@ def events(
             if saved_file:
                 if first_line:
                     first_line = False
-                    session = raw == HEADER
+                    session = head == HEADER
                 if session and raw.startswith(b"#"):
                     yield from metadata(raw)
                     continue
                 timed = split_timed(raw) if session else None
                 if timed is not None:
                     pc_time, raw = timed
-                elif _PC_TIME.match(raw):
+                elif not session and _PC_TIME.match(raw):
                     raw = raw[13:]  # saved by `stream --time`: the PC time is not device data
                 if not session and len(raw.rstrip(b"\n")) > MAX_PENDING:
                     yield from notice(overflow_notice())
@@ -197,6 +198,8 @@ def events(
         if isinstance(item, Notice):
             yield from notice(item)
             continue
+        if saved_file and len(head) < len(HEADER):
+            head += item[: len(HEADER) - len(head)]
         overflows = splitter.overflows
         lines = splitter.feed(item)
         for _ in range(splitter.overflows - overflows):

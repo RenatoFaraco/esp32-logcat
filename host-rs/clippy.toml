@@ -1,0 +1,5 @@
+# The rules against panics are for the code that reads device bytes, not for its tests.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

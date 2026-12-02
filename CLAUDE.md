@@ -39,7 +39,7 @@ esp32-logcat/
 ├── .github/
 │   ├── workflows/ci.yml      testes native + pytest + validação dos templates
 │   └── ISSUE_TEMPLATE/       formulários de issue
-├── conformance/              casos do fio lidos pelo C++ e pelo Python: linhas, pedidos, respostas
+├── conformance/              casos do fio lidos pelo C++, pelo Python e pelo Rust
 ├── scripts/                  github_bootstrap.py (GitHub), serial_capture.py (boot nas 2 portas)
 ├── docs/                     índice em docs/README.md
 │   ├── project/              como trabalhamos: MANUAL (pt/en), CONVENTIONS, ROADMAP, imagens
@@ -60,7 +60,9 @@ esp32-logcat/
 │   └── test/
 │       ├── host/             testes do núcleo no PC: CMake + Unity + ctest (presets native/asan/tsan)
 │       └── target/           testes na placa: app de teste do IDF (LittleFS, NVS)
-└── host/                     ferramenta Python `esp-logcat`
+├── host-rs/                  host em Rust (ADR-014): logcat-wire (formato, sem I/O),
+│                             logcat-serial e esp-logcat (esqueletos até a #97)
+└── host/                     ferramenta Python `esp-logcat`, congelada (só correções)
     ├── pyproject.toml
     ├── src/esp_logcat/       backend (transport, parser, filtros) + render; tui/ (Textual)
     └── tests/
@@ -87,6 +89,7 @@ esp32-logcat/
    - `cmake --preset native && cmake --build --preset native && ctest --preset native`
      (em `firmware/test/host`, no PowerShell do ESP-IDF)
    - `pytest` (em `host/`, com `.venv` ativo)
+   - `cargo test` (em `host-rs/`)
    - Na placa, quando o pedido mexe nos adaptadores de flash ou NVS: `idf.py -p COMx flash
      monitor` em `firmware/test/target`, pela CH340K (a saída do Unity sai na UART0). Formata
      a partição `logs`: regrave a demo depois.
@@ -96,9 +99,10 @@ esp32-logcat/
 ## Subagentes (`.claude/agents/`)
 | Agente | Quando delegar | Pode |
 |--------|----------------|------|
-| `test-runner` | Depois de mudar `firmware/` ou `host/`; antes de commitar | Rodar os testes do núcleo + pytest (alvo só se o componente, a demo ou o build mudou) |
+| `test-runner` | Depois de mudar `firmware/` ou `host/`; antes de commitar | Rodar os testes do núcleo, pytest e cargo (alvo só se o componente, a demo ou o build mudou) |
 | `firmware-reviewer` | Depois de escrever/alterar C++ em `firmware/`, antes do PR | Só ler |
 | `host-reviewer` | Depois de escrever/alterar Python em `host/` (backend ou TUI), antes do PR | Só ler |
+| `host-rs-reviewer` | Depois de escrever/alterar Rust em `host-rs/`, antes do PR | Só ler |
 | `persistence-auditor` | Mudou formato da linha, parser, buffer, flash, NVS, RTC ou partições | Só ler |
 | `milestone-checker` | Antes de fechar marco ou abrir PR de release | Só ler |
 

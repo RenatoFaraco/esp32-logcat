@@ -1,7 +1,7 @@
 # Formato no fio — esp32-logcat
 
 > O contrato entre o firmware e o host, em um lugar só. Vale para todas as implementações:
-> firmware C++ (v1/v2) e Rust (v3, ADR-011), host Python (v1/v2) e Go (v2.x, ADR-010).
+> firmware C++ (v1/v2) e Rust (v3, ADR-011), host Python (v1) e Rust (M5.5, ADR-014).
 > Os **porquês** ficam nos ADRs citados; aqui fica só o **o quê**.
 >
 > Mudar qualquer seção exige, no mesmo commit: esta spec, os casos compartilhados em
@@ -9,10 +9,10 @@
 
 | Seção | O quê | Casos compartilhados | Decisões |
 |-------|-------|----------------------|----------|
-| §1 | Linha de log | `conformance/line_cases.tsv` | ADR-002, ADR-006, ADR-007 |
+| §1 | Linha de log | `conformance/line_cases.tsv`; num stream ao vivo, `classify_cases.tsv` e `stream_cases.tsv` (continuidade do `seq`) | ADR-002, ADR-004, ADR-006, ADR-007 |
 | §2 | Pedidos e respostas do console | `conformance/request_cases.tsv`, `conformance/reply_cases.tsv` | ADR-012 |
-| §3 | Bloco de dump | `conformance/reply_cases.tsv` (`block_crc`) | ADR-012 |
-| §4 | Arquivo de sessão do host | testes do host (`test_session.py`) | PRD v1 H6 |
+| §3 | Bloco de dump | `conformance/reply_cases.tsv` (`block_crc`), `frame_cases.tsv` | ADR-012 |
+| §4 | Arquivo de sessão do host | `conformance/session_cases.tsv` | PRD v1 H6 |
 
 ## 1. Linha de log
 
@@ -227,7 +227,7 @@ Respostas que carregam linhas de log inteiras (`log tail`, `log dump`):
 ## 4. Arquivo de sessão do host
 
 Gravado pelo `--save` e lido pelo `replay` (#21). Não passa pelo fio, mas é o formato que outro
-host (Go, ADR-010) precisa ler e escrever igual.
+host (Rust, ADR-014) precisa ler e escrever igual.
 
 ```
 # esp-logcat session v1
