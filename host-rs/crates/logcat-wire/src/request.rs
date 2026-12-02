@@ -63,10 +63,13 @@ pub enum RequestError {
 }
 
 impl Request {
-    /// The line to send, or `None` when it would not be a valid request: a tag that is empty,
-    /// not printable or with spaces, or a line over the limit.
+    /// The line to send, or `None` when it would not be a valid request: an id out of 1 to
+    /// 9999, a tag that is empty, not printable or with spaces, or a line over the limit.
     #[must_use]
     pub fn to_line(&self) -> Option<String> {
+        if matches!(self.id, RequestId::Number(number) if !(1..=9999).contains(&number)) {
+            return None;
+        }
         let command = match &self.command {
             Command::Info => String::from("info"),
             Command::Stats => String::from("stats"),

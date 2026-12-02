@@ -38,7 +38,8 @@ SAVED_NOTICES = frozenset(
     {NoticeKind.CONNECTED, NoticeKind.DISCONNECTED, NoticeKind.WAITING, NoticeKind.OVERFLOW}
 )
 _RAW_HEX = re.compile(r"(?:[0-9a-f]{2})*")  # lowercase, no separators (wire-format section 4)
-_TIMED_LINE = re.compile(rb"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3} ")
+_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}", re.ASCII)
+_TIMED_LINE = re.compile(_TIME.pattern.encode("ascii") + b" ")
 
 
 def format_time(moment: datetime) -> str:
@@ -108,7 +109,9 @@ def parse_metadata(raw: bytes) -> tuple[str, datetime | None, Notice | bytes] | 
     if len(parts) < 4 or parts[0] != "#":
         return None
     _, stamp, kind, rest = parts
-    moment = None if stamp == UNKNOWN_TIME else parse_time(stamp)
+    if not _TIME.fullmatch(stamp) and (kind != "raw" or stamp != UNKNOWN_TIME):
+        return None  # only a raw record may have no time
+    moment = parse_time(stamp)
     if kind == "notice":
         name, _, text = rest.partition(" ")
         try:

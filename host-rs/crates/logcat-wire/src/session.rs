@@ -126,7 +126,7 @@ pub enum Record {
     },
     /// What the transport reported.
     Notice {
-        /// When; `None` only for a damaged time.
+        /// When; `None` only for a date that does not exist.
         time: Option<Timestamp>,
         /// What.
         kind: NoticeKind,
@@ -202,8 +202,13 @@ fn read_metadata(record: &[u8]) -> Option<Record> {
     if parts.next() != Some("#") {
         return None;
     }
-    let time = Timestamp::parse(parts.next()?.as_bytes());
+    let stamp = parts.next()?.as_bytes();
     let kind = parts.next()?;
+    let has_time = stamp.len() == TIME_LENGTH && has_time_shape(stamp);
+    if !has_time && (kind != "raw" || stamp != UNKNOWN_TIME.as_bytes()) {
+        return None; // only a raw record may have no time
+    }
+    let time = Timestamp::parse(stamp);
     let rest = parts.next()?;
     match kind {
         "notice" => {

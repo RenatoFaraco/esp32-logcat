@@ -62,11 +62,12 @@ CASES = [
     ("duplicate_is_a_reorder", [log(7), log(7)], "reorder", "reordered=1"),
     (
         "only_the_last_32_losses_can_be_undone",
-        [log(0), log(101), log(100), log(70), log(101 - 32)],
-        "gap reorder reorder reorder",
-        "lost=97 reordered=3",
+        [log(0), log(101), log(100), log(70), log(69), log(68)],
+        "gap reorder reorder reorder seq_back",
+        "lost=97 reordered=3 seq_back=1",
     ),
     ("reorder_window_edge", [log(100), log(68)], "reorder", "reordered=1"),
+    ("past_the_reorder_window", [log(100), log(67)], "seq_back", "seq_back=1"),
     # 137 read as 37 (no checksum, ADR-007): reported, never counted as a million lost lines.
     (
         "corrupted_seq",
@@ -150,6 +151,18 @@ CASES = [
         ["C", log(110, 4030), "C", log(110, 9000)],
         "restart",
         "reconnects=1 restarts=1",
+    ),
+    (
+        "banner_before_the_reconnect",
+        ["C", log(110, 4030), "B", "C", log(111, 9000)],
+        "restart",
+        "reconnects=1 restarts=1",
+    ),
+    (
+        "reconnect_forgets_the_losses",
+        ["C", log(1), log(3), "C", log(4), log(2)],
+        "gap reorder",
+        "lost=1 reordered=1 reconnects=1",
     ),
     (
         "dropped_twice_before_any_line",

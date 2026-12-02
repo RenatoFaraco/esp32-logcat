@@ -76,19 +76,19 @@ struct Open {
 pub struct Framer {
     splitter: LineSplitter,
     open: Option<Open>,
-    blocks_begun: u32,
+    blocks_begun: u64,
 }
 
 impl Framer {
     /// Lines cut so far.
     #[must_use]
-    pub fn overflows(&self) -> u32 {
+    pub fn overflows(&self) -> u64 {
         self.splitter.overflows()
     }
 
     /// How many blocks have begun: tells two blocks of the same reply apart.
     #[must_use]
-    pub fn blocks_begun(&self) -> u32 {
+    pub fn blocks_begun(&self) -> u64 {
         self.blocks_begun
     }
 
@@ -116,7 +116,7 @@ impl Framer {
             rest = match self.open.take() {
                 None => self.feed_line(rest, &expects, &mut out),
                 Some(open) if open.received < open.size => self.feed_content(open, rest),
-                Some(open) => self.feed_end_line(open, rest, &mut out),
+                Some(open) => self.feed_end_line(open, rest, &expects, &mut out),
             };
         }
         out
@@ -125,10 +125,12 @@ impl Framer {
     /// The connection dropped: a block in progress is reported, then the torn tail.
     pub fn flush(&mut self) -> Vec<Item> {
         let mut out = Vec::new();
-        if let Some(open) = self.open.take()
-            && !open.skipping
-        {
-            out.push(Item::Block(open.close(None, BlockState::Lost)));
+        if let Some(mut open) = self.open.take() {
+            let end_line = mem::take(&mut open.end_line);
+            if !open.skipping {
+                out.push(Item::Block(open.close(None, BlockState::Lost)));
+            }
+            out.extend(self.splitter.feed(&end_line).into_iter().map(Item::Line));
         }
         out.extend(self.splitter.flush().map(Item::Line));
         out
@@ -169,6 +171,7 @@ impl Framer {
         &mut self,
         mut open: Open,
         data: &'a [u8],
+        expects: &impl Fn(RequestId) -> bool,
         out: &mut Vec<Item>,
     ) -> &'a [u8] {
         let (piece, rest) = through_newline(data);
@@ -182,7 +185,7 @@ impl Framer {
         if open.skipping {
             // An abandoned block takes its #END with it; anything else is data.
             if end.is_none() {
-                out.extend(self.splitter.feed(&line).into_iter().map(Item::Line));
+                self.feed_line(&line, expects, out);
             }
             return rest;
         }
@@ -196,9 +199,10 @@ impl Framer {
                 out.push(Item::Block(open.close(Some(crc), state)));
             }
             None => {
-                // Not the #END: the block is lost, and the line is ordinary data again.
+                // Not the #END: the block is lost, and the line is ordinary data again. It may
+                // even open the next block.
                 out.push(Item::Block(open.close(None, BlockState::NoEnd)));
-                out.extend(self.splitter.feed(&line).into_iter().map(Item::Line));
+                self.feed_line(&line, expects, out);
             }
         }
         rest

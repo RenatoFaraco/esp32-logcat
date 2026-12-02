@@ -11,11 +11,11 @@ mod support;
 
 use std::fmt::Write as _;
 
-use logcat_wire::continuity::{Continuity, Counters, Notice};
+use logcat_wire::continuity::{Continuity, Counters, Notice, Position};
 use logcat_wire::frame::{BlockState, Framer, Item};
 use logcat_wire::line::{InvalidReason, Level, Line, LogLine, classify, parse_log};
 use logcat_wire::reply::RequestId;
-use logcat_wire::request::Request;
+use logcat_wire::request::{Command, Request};
 use logcat_wire::session::{
     HEADER, NoticeKind, Record, Timestamp, is_session, read_record, write_line, write_notice,
 };
@@ -158,7 +158,7 @@ fn framing() {
 }
 
 #[test]
-fn a_cancelled_block_is_not_kept_in_memory_nor_counted_again() {
+fn a_cancelled_block_makes_no_items_nor_another_block() {
     let mut framer = Framer::default();
     framer.feed(b"#BEGIN 4 ram 1000000\nabc", |_| true);
     assert_eq!(framer.block(), Some((RequestId::Number(4), 1_000_000)));
@@ -175,6 +175,81 @@ fn the_splitter_counts_what_it_cuts() {
         [b"01234567".to_vec(), b"ok\n".to_vec()]
     );
     assert_eq!(splitter.overflows(), 1);
+    let mut splitter = LineSplitter::new(8);
+    for byte in b"0123456789abcdef\nok\n" {
+        splitter.feed(&[*byte]);
+    }
+    assert_eq!(splitter.overflows(), 1);
+}
+
+#[test]
+fn notices_carry_their_numbers() {
+    let mut stream = Continuity::default();
+    let mut observe = |boot: &str, seq: &str, uptime: &str, stale: bool| {
+        stream.observe(&log_line(&[boot, seq, uptime]), stale)
+    };
+    assert_eq!(observe("1", "10", "5000", true), None);
+    assert_eq!(
+        observe("1", "13", "5000", false),
+        Some(Notice::Missed {
+            lines: 2,
+            before_seq: 13
+        })
+    );
+    assert_eq!(
+        observe("1", "17", "5000", false),
+        Some(Notice::Gap {
+            lines: 3,
+            before_seq: 17
+        })
+    );
+    for (seq, was_lost) in [(15, true), (15, false)] {
+        assert_eq!(
+            observe("1", "15", "5000", false),
+            Some(Notice::Reorder {
+                seq,
+                after: 17,
+                was_lost
+            })
+        );
+    }
+    assert_eq!(
+        observe("1", "18", "3000", false),
+        Some(Notice::UptimeBack {
+            seq: 18,
+            by_ms: 2000
+        })
+    );
+    assert_eq!(
+        observe("1", "999900", "3000", false),
+        Some(Notice::SeqBack {
+            from: 18,
+            to: 999_900
+        })
+    );
+    let position = |boot, seq, uptime_ms| Position {
+        boot,
+        seq,
+        uptime_ms,
+    };
+    assert_eq!(
+        observe("2", "0", "30", false),
+        Some(Notice::Restart {
+            from: position(1, 18, 3000),
+            to: position(2, 0, 30)
+        })
+    );
+}
+
+#[test]
+fn an_id_out_of_range_is_not_a_request() {
+    for (number, valid) in [(0, false), (1, true), (9999, true), (10000, false)] {
+        let request = Request {
+            id: RequestId::Number(number),
+            command: Command::Info,
+        };
+        assert_eq!(request.to_line().is_some(), valid, "{number}");
+    }
 }
 
 fn moment(stamp: &str) -> Option<Timestamp> {
@@ -240,16 +315,26 @@ impl Noise {
 
     /// Bytes that get deep into the parsers: pieces of real lines, then damage.
     fn line(&mut self) -> Vec<u8> {
-        const SEEDS: [&[u8]; 7] = [
+        const SEEDS: [&[u8]; 8] = [
             b"0042:000137 0000123456 W PRESSURE: reading out of range\n",
             b"I (253) APP: hello\n",
             b"\x1b[0;31mE (1) wifi: x\x1b[0m\n",
             b"#> 7 fw=0.3.0 proto=1\n",
             b"#BEGIN 4 log_003.txt 40\n",
             b"#END 4 1a2b3c4d\n",
+            b"#BEGIN 4 nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn 0\n",
             b"# 2026-11-08T10:15:02.120 raw 303030\n",
         ];
-        let mut data = SEEDS[(self.next() % 7) as usize].to_vec();
+        let mut data = match self.next() % 9 {
+            8 => format!(
+                "{:04}:{:06} {:010} I T: x\n",
+                self.next() % 3,
+                self.next() % 1_000_000,
+                self.next() % 100_000
+            )
+            .into_bytes(),
+            seed => SEEDS[seed as usize].to_vec(),
+        };
         for _ in 0..self.next() % 6 {
             let at = (self.next() as usize) % (data.len() + 1);
             match self.next() % 4 {
@@ -282,5 +367,31 @@ fn no_input_makes_a_parser_panic() {
             2 => stream.connected(),
             _ => {}
         }
+    }
+}
+
+#[test]
+fn the_cut_of_the_bytes_never_matters() {
+    let mut noise = Noise(96);
+    for _ in 0..5_000 {
+        let mut data = Vec::new();
+        for _ in 0..20 {
+            data.extend(noise.line());
+        }
+        let mut whole = Framer::default();
+        let mut expected = whole.feed(&data, |_| true);
+        expected.extend(whole.flush());
+        let mut pieces = Framer::default();
+        let mut got = Vec::new();
+        let mut rest = data.as_slice();
+        while !rest.is_empty() {
+            let size = (1 + noise.next() as usize % 90).min(rest.len());
+            let (piece, after) = rest.split_at(size);
+            got.extend(pieces.feed(piece, |_| true));
+            rest = after;
+        }
+        got.extend(pieces.flush());
+        assert_eq!(got, expected);
+        assert_eq!(pieces.overflows(), whole.overflows());
     }
 }

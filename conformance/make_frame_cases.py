@@ -78,6 +78,18 @@ CASES = [
         [feed(b"x" * 1030 + b"\na\n"), "flush"],
         [line(b"x" * 1024), line(b"a\n")],
     ),
+    (
+        "cr_of_a_crlf_does_not_count",
+        "",
+        [feed(b"x" * 1024 + b"\r\n"), "flush"],
+        [line(b"x" * 1024 + b"\n")],
+    ),
+    (
+        "line_of_1025_bytes_is_cut",
+        "",
+        [feed(b"x" * 1025 + b"\na\n"), "flush"],
+        [line(b"x" * 1024), line(b"a\n")],
+    ),
     # ---------------------------------------------------------------- blocks
     (
         "block_between_lines",
@@ -132,6 +144,18 @@ CASES = [
     ),
     ("torn_begin", "4", [feed(b"#BEGIN 4 ram 4"), "flush"], [line(b"#BEGIN 4 ram 4")]),
     (
+        "size_one_over_16_mib",
+        "4",
+        [feed(b"#BEGIN 4 ram 16777217\n" + LOG)],
+        [line(b"#BEGIN 4 ram 16777217\n"), line(LOG)],
+    ),
+    (
+        "size_of_16_mib",
+        "4",
+        [feed(b"#BEGIN 4 ram 16777216\nabc"), "flush"],
+        [block(b"abc", "lost", size=16777216, end="-")],
+    ),
+    (
         "size_over_16_mib",
         "4",
         [feed(b"#BEGIN 4 ram 4294967295\n" + LOG)],
@@ -166,6 +190,25 @@ CASES = [
         [feed(b"#BEGIN 4 ram 100\nabc"), "flush", feed(LOG)],
         [block(b"abc", "lost", size=100, end="-"), line(LOG)],
     ),
+    # The line after a lost block is ordinary: it may open the next one, however long it is.
+    (
+        "next_block_after_a_lost_one",
+        "4",
+        [feed(b"#BEGIN 4 ram 1\nx" + wire(b"two\n", name="log_001.txt") + OK)],
+        [block(b"x", "no_end", end="-"), block(b"two\n", name="log_001.txt"), line(OK)],
+    ),
+    (
+        "next_block_with_a_long_name_after_a_lost_one",
+        "4",
+        [feed(b"#BEGIN 4 ram 1\nx" + wire(b"two\n", name="n" * 64) + OK)],
+        [block(b"x", "no_end", end="-"), block(b"two\n", name="n" * 64), line(OK)],
+    ),
+    (
+        "connection_lost_in_the_end_line",
+        "4",
+        [feed(b"#BEGIN 4 ram 1\nx" + b"y" * 50), "flush", feed(LOG)],
+        [block(b"x", "lost", end="-"), line(b"y" * 50), line(LOG)],
+    ),
     # ---------------------------------------------------------------- giving up on a block
     (
         "cancel_drops_the_rest_and_its_end",
@@ -177,6 +220,18 @@ CASES = [
         "cancel_keeps_a_line_that_is_not_the_end",
         "4",
         [feed(b"#BEGIN 4 ram 3\nab"), "cancel", feed(b"c" + LOG)],
+        [line(LOG)],
+    ),
+    (
+        "next_block_with_a_long_name_after_a_cancel",
+        "4",
+        [feed(b"#BEGIN 4 ram 3\nab"), "cancel", feed(b"c" + wire(b"two\n", name="n" * 64))],
+        [block(b"two\n", name="n" * 64)],
+    ),
+    (
+        "cancel_in_the_end_line",
+        "4",
+        [feed(b"#BEGIN 4 ram 1\nx#END 4 00"), "cancel", feed(b"000000\n" + LOG)],
         [line(LOG)],
     ),
     ("cancel_without_a_block", "4", ["cancel", feed(LOG)], [line(LOG)]),

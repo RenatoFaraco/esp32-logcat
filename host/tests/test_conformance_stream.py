@@ -196,9 +196,11 @@ class Recorder:
         self.got.append(("notice", pc_time, notice.kind.value, notice.text))
 
 
-def replayed(data: bytes) -> list[tuple]:
+def replayed(data: bytes, cut: int) -> list[tuple]:
     recorder = Recorder()
-    list(events(iter([data]), StreamStats(), saved_file=True, recorder=recorder))
+    size = cut or len(data)
+    chunks = [data[start : start + size] for start in range(0, len(data), size)]
+    list(events(iter(chunks), StreamStats(), saved_file=True, recorder=recorder))
     return recorder.got
 
 
@@ -214,16 +216,20 @@ def moment(stamp: str) -> datetime | None:
     return None if stamp == "-" else parse_time(stamp)
 
 
+@pytest.mark.parametrize("cut", [0, 1, 7])
 @parametrized("session")
-def test_session(row):
+def test_session(row, cut):
     _, kind, record_hex, *expected = row
     record = bytes.fromhex(record_hex)
     if kind in ("session", "plain"):
-        # In a session, a metadata record is not a device line.
-        got = replayed(record + (b"" if kind == "plain" else b"# a comment\n"))
-        assert (got == []) == (kind == "session" or record == b"")
+        # In a session, a metadata record is not a device line; in a plain log, it is.
+        got = replayed(record + b"# a comment\n", cut)
+        if kind == "session":
+            assert got == []
+        else:
+            assert got[-1][2].endswith(b"# a comment\n")
         return
-    got = replayed(HEADER + record)
+    got = replayed(HEADER + record, cut)
     if kind == "ignored":
         assert got == []
     elif kind in ("line", "read_line"):

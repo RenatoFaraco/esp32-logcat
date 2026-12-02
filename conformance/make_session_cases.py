@@ -105,6 +105,11 @@ CASES = [
     ("raw_odd_hex", "ignored", f"# {T} raw 303\n".encode(), ()),
     ("raw_uppercase_hex", "ignored", f"# {T} raw 4A\n".encode(), ()),
     ("raw_hex_with_spaces", "ignored", f"# {T} raw 30 30\n".encode(), ()),
+    ("raw_time_short_fields", "ignored", raw(LOG, "2026-1-8T1:2:3.1"), ()),
+    ("raw_time_six_digits", "ignored", raw(LOG, T + "000"), ()),
+    ("raw_time_garbage", "ignored", raw(LOG, "garbage"), ()),
+    ("notice_time_unknown", "ignored", notice("connected", "x", "-"), ()),
+    ("notice_time_garbage", "ignored", notice("connected", "x", "garbage"), ()),
     # ---------------------------------------------------------------- lines without a valid time
     ("no_time", "read_line", LOG, ("-", hexed(LOG))),
     (

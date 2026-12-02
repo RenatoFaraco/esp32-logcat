@@ -343,7 +343,9 @@ the summary counts the losses of both bursts (`lost 144`) and the restart (`rest
 - The file may come from `esp-logcat stream > file` (in PowerShell 5.1 that writes UTF-16, and
   `replay` reads it anyway), from `cmd /c "... > file"`, from a serial capture or, once it
   exists, from the flash `dump` (M5).
-- `-` instead of a file reads stdin: `type session.log | esp-logcat replay - "*:W"`.
+- `-` instead of a file reads stdin: `type capture.log | esp-logcat replay - "*:W"`.
+  For a `--save` session, pass the path instead. In PowerShell, `type` and `>` rewrite the line
+  breaks, and a header with CRLF is no longer a session (it is a plain log, unfiltered).
 - The file is read in one go, without the original pace. A file saved with `stream --time`
   is read too: the time column is dropped (showing it again comes with #21).
 - `--lenient` accepts hand-edited lines: an empty message that lost its space (`TAG:` at the

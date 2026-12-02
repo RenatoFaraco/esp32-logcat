@@ -32,6 +32,8 @@ def broken(index: int, byte: bytes) -> bytes:
     return NOMINAL[:index] + byte + NOMINAL[index + 1 :]
 
 
+TWO_LOST = NOMINAL[:4] + b"0" + NOMINAL[5:11] + b"0" + NOMINAL[12:]
+
 # (name, line bytes, kind, fields)
 CASES = [
     # ---------------------------------------------------------------- ours
@@ -62,6 +64,13 @@ CASES = [
     ("junk_1_byte_before", b"x" + NOMINAL, "invalid", "bad_header"),
     ("junk_nul_before", b"\x00" + NOMINAL, "invalid", "garbage"),
     ("junk_8_bytes_before", b"garbage!" + NOMINAL, "invalid", "bad_header"),
+    (
+        "junk_9_bytes_before_is_raw",
+        b"garbage!!" + NOMINAL,
+        "raw",
+        "garbage!!" + NOMINAL[:-1].decode(),
+    ),
+    ("two_lost_separators_is_raw", TWO_LOST, "raw", TWO_LOST[:-1].decode()),
     ("missing_space_after_tag", b"0001:000001 0000000001 I APP:\n", "invalid", "bad_header"),
     # ---------------------------------------------------------------- ESP-IDF's own format
     ("idf_info", b"I (253) APP: hello\n", "idf", ("I", "253", "APP", "hello")),

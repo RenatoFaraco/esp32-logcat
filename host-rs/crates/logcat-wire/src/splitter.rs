@@ -16,7 +16,7 @@ pub struct LineSplitter {
     max: usize,
     pending: Vec<u8>,
     discarding: bool,
-    overflows: u32,
+    overflows: u64,
 }
 
 impl Default for LineSplitter {
@@ -39,7 +39,7 @@ impl LineSplitter {
 
     /// Lines cut so far.
     #[must_use]
-    pub fn overflows(&self) -> u32 {
+    pub fn overflows(&self) -> u64 {
         self.overflows
     }
 
@@ -82,7 +82,7 @@ impl LineSplitter {
             line.truncate(line.len() - 2);
             line.push(b'\n');
         }
-        if line.len() > self.max + 1 {
+        if line.len().saturating_sub(1) > self.max {
             line.truncate(self.max);
             self.overflows += 1;
         }

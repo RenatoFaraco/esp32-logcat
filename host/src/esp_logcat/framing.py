@@ -91,10 +91,12 @@ class Framer:
         out: list[bytes | Block] = []
         self._apply_cancel()
         if self._begin is not None:
+            end_line = bytes(self._end_line)
             if self._skipping:
                 self._reset()
             else:
                 out.append(self._finish(None, "connection lost inside the block"))
+            out.extend(self._splitter.feed(end_line))
         out.extend(self._splitter.flush())
         return out
 
@@ -146,15 +148,15 @@ class Framer:
             self._begin_id_skipped = self._begin.id
             self._reset()  # an abandoned block: its #END goes too, anything else is data
             if not (isinstance(marker, DumpEnd) and marker.id == self._begin_id_skipped):
-                out.extend(self._splitter.feed(line))
+                self._feed_lines(line, 0, out)
             return end
         if isinstance(marker, DumpEnd) and marker.id == self._begin.id:
             out.append(self._finish(marker.crc32, ""))
             return end
         # Not the #END (a "#!" inside the block, live log after a cut): the block is lost and
-        # the line is ordinary data again, through the splitter like any other.
+        # the line is ordinary data again. It may even open the next block.
         out.append(self._finish(None, "no #END after the content"))
-        out.extend(self._splitter.feed(line))
+        self._feed_lines(line, 0, out)
         return end
 
     def _finish(self, crc32: int | None, problem: str) -> Block:
