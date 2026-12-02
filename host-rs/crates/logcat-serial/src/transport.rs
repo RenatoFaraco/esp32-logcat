@@ -1,0 +1,333 @@
+//! Bytes from a port, with reconnection, read by a thread.
+
+use std::fmt;
+use std::io;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use crate::ports::PortInfo;
+
+const RETRY_INTERVAL: Duration = Duration::from_millis(500);
+const RESET_PULSE: Duration = Duration::from_millis(200);
+const READ_SIZE: usize = 4096;
+/// Chunks waiting for the screen. Past that the reader waits too: a stopped screen must not
+/// grow the memory.
+const QUEUE: usize = 256;
+
+/// What a transport gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// Bytes from the device.
+    Bytes(Vec<u8>),
+    /// The port was opened.
+    Connected {
+        /// Its name.
+        port: String,
+        /// The name the device had before, if it changed.
+        was: Option<String>,
+    },
+    /// The port was lost.
+    Disconnected {
+        /// Its name.
+        port: String,
+        /// The system's error. Not ours: escape it before showing it.
+        reason: String,
+    },
+    /// The port cannot be opened for now.
+    Waiting(Waiting),
+}
+
+/// Why a port cannot be opened for now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Waiting {
+    /// It is not there.
+    Absent(String),
+    /// It is there and does not open: another program has it, most likely.
+    Busy(String),
+    /// That name was given to another device.
+    Reused(String),
+}
+
+impl fmt::Display for Event {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Bytes(data) => write!(out, "{} bytes", data.len()),
+            Self::Connected { port, was: None } => write!(out, "connected to {port}"),
+            Self::Connected {
+                port,
+                was: Some(was),
+            } => write!(out, "connected to {port} (was {was})"),
+            Self::Disconnected { port, reason } => {
+                write!(out, "{port}: connection lost ({reason})")
+            }
+            Self::Waiting(Waiting::Absent(port)) => {
+                write!(out, "waiting for {port}: not available")
+            }
+            Self::Waiting(Waiting::Busy(port)) => write!(
+                out,
+                "waiting for {port}: port busy (is a serial monitor open?)"
+            ),
+            Self::Waiting(Waiting::Reused(port)) => write!(
+                out,
+                "waiting for the device: {port} now belongs to another device"
+            ),
+        }
+    }
+}
+
+/// An open port.
+pub trait Link {
+    /// Reads what there is, waiting a little for the first byte: 0 when nothing came. An error
+    /// means the port was lost.
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize>;
+    /// Sets DTR.
+    fn set_dtr(&mut self, on: bool) -> io::Result<()>;
+    /// Sets RTS. On Windows it may only reach the device with the next `set_dtr`.
+    fn set_rts(&mut self, on: bool) -> io::Result<()>;
+}
+
+/// Where ports come from. The tests have their own.
+pub trait Bus: Send + 'static {
+    /// An open port of this bus.
+    type Link: Link;
+    /// The ports there are.
+    fn ports(&mut self) -> Vec<PortInfo>;
+    /// Opens a port with DTR and RTS released.
+    fn open(&mut self, name: &str, baud: u32) -> io::Result<Self::Link>;
+    /// Waits, at most until the stop.
+    fn pause(&mut self, stop: &Stop, time: Duration) {
+        stop.wait(time);
+    }
+}
+
+/// Tells the reader to end. Clones are the same stop.
+#[derive(Clone, Debug, Default)]
+pub struct Stop(Arc<(Mutex<bool>, Condvar)>);
+
+impl Stop {
+    /// Ends the reader, and whatever it is waiting for.
+    pub fn set(&self) {
+        let (stopped, changed) = &*self.0;
+        *stopped.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        changed.notify_all();
+    }
+
+    /// Whether it was set.
+    #[must_use]
+    pub fn is_set(&self) -> bool {
+        *self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wait(&self, time: Duration) {
+        let (stopped, changed) = &*self.0;
+        let guard = stopped.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(changed.wait_timeout_while(guard, time, |stopped| !*stopped));
+    }
+}
+
+/// How to open the port.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// Its name.
+    pub port: String,
+    /// Baud rate.
+    pub baud: u32,
+    /// Reset the device after the first connection.
+    pub reset: bool,
+}
+
+/// A port read by a thread. It never gives up: an absent or busy port is tried again, and a lost
+/// one is opened again, under its new name if the device has one. Dropping it closes the port.
+#[derive(Debug)]
+pub struct Transport {
+    events: Option<Receiver<Event>>,
+    stop: Stop,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl Transport {
+    /// Starts reading.
+    pub fn start(bus: impl Bus, options: Options, stop: Stop) -> io::Result<Self> {
+        let (out, events) = sync_channel(QUEUE);
+        let reader = Reader {
+            bus,
+            current: options.port.clone(),
+            options,
+            identity: None,
+            stop: stop.clone(),
+            out,
+        };
+        let reader = thread::Builder::new()
+            .name("serial reader".to_owned())
+            .spawn(move || reader.run())?;
+        Ok(Self {
+            events: Some(events),
+            stop,
+            reader: Some(reader),
+        })
+    }
+
+    /// Waits for the next event. `Ok(None)` when none came in time; an error when the reader
+    /// ended.
+    pub fn next(&self, time: Duration) -> Result<Option<Event>, Ended> {
+        use std::sync::mpsc::RecvTimeoutError;
+        let events = self.events.as_ref().ok_or(Ended)?;
+        match events.recv_timeout(time) {
+            Ok(event) => Ok(Some(event)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err(Ended),
+        }
+    }
+}
+
+/// The reader ended: there will be no more events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ended;
+
+impl Drop for Transport {
+    fn drop(&mut self) {
+        self.stop.set();
+        self.events = None; // a reader waiting for room in the queue wakes up
+        if let Some(reader) = self.reader.take() {
+            // A reader that panicked already said so on stderr.
+            let _ = reader.join();
+        }
+    }
+}
+
+struct Reader<B> {
+    bus: B,
+    options: Options,
+    /// The name the port was last opened with.
+    current: String,
+    /// The device, from the first connection on.
+    identity: Option<PortInfo>,
+    stop: Stop,
+    out: SyncSender<Event>,
+}
+
+impl<B: Bus> Reader<B> {
+    fn run(mut self) {
+        while let Some((mut link, connected)) = self.connect() {
+            if !self.send(connected) {
+                return;
+            }
+            let Err(error) = self.read(&mut link) else {
+                return;
+            };
+            drop(link);
+            let lost = Event::Disconnected {
+                port: self.current.clone(),
+                reason: error.to_string(),
+            };
+            if !self.send(lost) {
+                return;
+            }
+            // A device being removed may still open and then fail at once: do not spin.
+            self.bus.pause(&self.stop, RETRY_INTERVAL);
+        }
+    }
+
+    /// `Ok` when stopped, an error when the port was lost.
+    fn read(&mut self, link: &mut B::Link) -> io::Result<()> {
+        if std::mem::take(&mut self.options.reset) {
+            self.pulse_reset(link)?;
+        }
+        let mut buffer = [0; READ_SIZE];
+        while !self.stop.is_set() {
+            let count = link.read(&mut buffer)?;
+            let data = buffer.get(..count).unwrap_or_default();
+            if !data.is_empty() && !self.send(Event::Bytes(data.to_vec())) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Resets the chip: EN on the CH340K bridge, a chip reset on the native USB.
+    fn pulse_reset(&mut self, link: &mut B::Link) -> io::Result<()> {
+        link.set_dtr(false)?;
+        let raised = set_rts(link, true);
+        if raised.is_ok() {
+            self.bus.pause(&self.stop, RESET_PULSE);
+        }
+        // Whatever happened: RTS left on would hold EN low.
+        let released = set_rts(link, false);
+        raised.and(released)
+    }
+
+    /// `None` when stopped.
+    fn connect(&mut self) -> Option<(B::Link, Event)> {
+        let mut last_reason = None;
+        while !self.stop.is_set() {
+            let reason = match self.try_connect() {
+                Ok(opened) => return Some(opened),
+                Err(reason) => reason,
+            };
+            if last_reason.as_ref() != Some(&reason) {
+                if !self.send(Event::Waiting(reason.clone())) {
+                    return None;
+                }
+                last_reason = Some(reason);
+            }
+            self.bus.pause(&self.stop, RETRY_INTERVAL);
+        }
+        None
+    }
+
+    fn try_connect(&mut self) -> Result<(B::Link, Event), Waiting> {
+        let ports = self.bus.ports();
+        let name = self.where_is_it(&ports)?;
+        let Ok(link) = self.bus.open(&name, self.options.baud) else {
+            // The system's error is in its own language, and Windows has one for both: the list
+            // tells them apart.
+            return Err(if ports.iter().any(|port| port.is_named(&name)) {
+                Waiting::Busy(name)
+            } else {
+                Waiting::Absent(name)
+            });
+        };
+        if self.identity.is_none() {
+            self.identity = ports.into_iter().find(|port| port.is_named(&name));
+        }
+        let was = std::mem::replace(&mut self.current, name.clone());
+        let connected = Event::Connected {
+            was: (was != name).then_some(was),
+            port: name,
+        };
+        Ok((link, connected))
+    }
+
+    /// The name to open: where the device is now; the requested name while it is absent (opening
+    /// fails, and we wait). Not when that name now belongs to another device: on Linux a freed
+    /// `ttyACM0` goes to the next board plugged in.
+    fn where_is_it(&self, ports: &[PortInfo]) -> Result<String, Waiting> {
+        let requested = &self.options.port;
+        let Some(identity) = self.identity.as_ref().filter(|port| port.has_identity()) else {
+            return Ok(requested.clone());
+        };
+        if let Some(port) = ports.iter().find(|port| identity.same_device(port)) {
+            return Ok(port.device.clone());
+        }
+        if ports.iter().any(|port| port.is_named(requested)) {
+            return Err(Waiting::Reused(requested.clone()));
+        }
+        Ok(requested.clone())
+    }
+
+    /// `false` when nobody is listening any more.
+    fn send(&self, event: Event) -> bool {
+        self.out.send(event).is_ok()
+    }
+}
+
+/// `usbser.sys` only sends the control lines when DTR is written (esptool does the same).
+fn set_rts(link: &mut impl Link, on: bool) -> io::Result<()> {
+    link.set_rts(on)?;
+    link.set_dtr(false)
+}
+
+#[cfg(test)]
+mod tests;
