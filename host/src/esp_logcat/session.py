@@ -37,6 +37,7 @@ UNKNOWN_TIME = "-"
 SAVED_NOTICES = frozenset(
     {NoticeKind.CONNECTED, NoticeKind.DISCONNECTED, NoticeKind.WAITING, NoticeKind.OVERFLOW}
 )
+_RAW_HEX = re.compile(r"(?:[0-9a-f]{2})*")  # lowercase, no separators (wire-format section 4)
 _TIMED_LINE = re.compile(rb"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3} ")
 
 
@@ -114,10 +115,9 @@ def parse_metadata(raw: bytes) -> tuple[str, datetime | None, Notice | bytes] | 
             notice_kind = NoticeKind(name)
         except ValueError:
             return None
+        if notice_kind not in SAVED_NOTICES:
+            return None  # computed again from the lines: a saved one would show twice
         return "notice", moment, Notice(notice_kind, text)
-    if kind == "raw":
-        try:
-            return "raw", moment, bytes.fromhex(rest)
-        except ValueError:
-            return None
+    if kind == "raw" and _RAW_HEX.fullmatch(rest):
+        return "raw", moment, bytes.fromhex(rest)
     return None

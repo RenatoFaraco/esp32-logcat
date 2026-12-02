@@ -127,6 +127,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `esp-logcat replay` reads session files as wire-format §4 says (#96): a header with CRLF does
+  not make a session; a device line that starts with `HH:MM:SS.mmm ` keeps those bytes (13 were
+  cut); saved notices of computed kinds (`gap`...) and `raw` records with uppercase or spaced
+  hex are ignored.
 - The flash store's snapshot said "mounted" before it was mounted: the zeroed slot read as
   `MountResult::Mounted`. It now starts as not mounted (#94).
 
