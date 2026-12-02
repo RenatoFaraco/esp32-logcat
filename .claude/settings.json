@@ -4,10 +4,10 @@
   },
   "permissions": {
     "allow": [
-      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \". 'C:\\Espressif\\tools\\Microsoft.v6.1.1.PowerShell_profile.ps1' *> \\$null; Set-Location firmware/test/host; *)",
-      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; . 'C:\\Espressif\\tools\\Microsoft.v6.1.1.PowerShell_profile.ps1' *> \\$null; idf.py -C firmware/examples/demo build; *)",
-      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; . 'C:\\Espressif\\tools\\Microsoft.v6.1.1.PowerShell_profile.ps1' *> \\$null; idf.py -C firmware/examples/c_minimal build; *)",
-      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; . 'C:\\Espressif\\tools\\Microsoft.v6.1.1.PowerShell_profile.ps1' *> \\$null; idf.py -C firmware/test/target build; *)",
+      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \". 'C:\\Espressif\\tools\\Microsoft.v6.1.1.PowerShell_profile.ps1' *> \\$null; Set-Location firmware/test/host; cmake --preset native *> \\$null; cmake --build --preset native; if (\\$LASTEXITCODE -ne 0) { exit \\$LASTEXITCODE }; ctest --preset native; exit \\$LASTEXITCODE\")",
+      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; . 'C:\\Espressif\\tools\\Microsoft.v6.1.1.PowerShell_profile.ps1' *> \\$null; idf.py -C firmware/examples/demo build; exit \\$LASTEXITCODE\")",
+      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; . 'C:\\Espressif\\tools\\Microsoft.v6.1.1.PowerShell_profile.ps1' *> \\$null; idf.py -C firmware/examples/c_minimal build; exit \\$LASTEXITCODE\")",
+      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Remove-Item Env:MSYSTEM -ErrorAction SilentlyContinue; . 'C:\\Espressif\\tools\\Microsoft.v6.1.1.PowerShell_profile.ps1' *> \\$null; idf.py -C firmware/test/target build; exit \\$LASTEXITCODE\")",
       "Bash(host/.venv/Scripts/python -m pytest -q host *)"
     ]
   }

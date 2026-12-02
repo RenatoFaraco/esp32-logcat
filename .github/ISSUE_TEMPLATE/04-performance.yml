@@ -40,7 +40,7 @@ body:
     id: method
     attributes:
       label: How it was measured
-      description: Logic analyzer capture, `esp_timer`, `uxTaskGetStackHighWaterMark`, `pio run` size report…
+      description: Logic analyzer capture, `esp_timer`, `uxTaskGetStackHighWaterMark`, `idf.py size` report…
     validations:
       required: true
 

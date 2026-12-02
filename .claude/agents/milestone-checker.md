@@ -24,7 +24,7 @@ Para cada módulo — `LogRecord`/`Sequencer`, `LineFormatter`, `LineParser`, `R
 `TagLevelFilter`:
 - Header em `firmware/components/esp32_logcat/core/include/logcat/<modulo>.hpp` (e `.cpp` em `core/src/` se não
   for só template), namespace `logcat`, `#pragma once`.
-- Testes em `firmware/test/test_<modulo>/` cobrindo os casos de borda que o ROADMAP e a issue
+- Testes em `firmware/test/host/test_<modulo>/` cobrindo os casos de borda que o ROADMAP e a issue
   exigem: truncamento, tag longa, buffer cheio/wrap, tabela de tags cheia, entradas malformadas.
 - Ida e volta: existe teste `parse(format(r)) == r` com registros representativos.
 - Regras do núcleo: Grep por `esp_`, `freertos`, `driver/`, `new `, `malloc`, `std::string`,
@@ -40,7 +40,7 @@ Uma linha de veredito: `M1: pronto` / `M1: faltam N itens`.
 
 | Critério | Status | Evidência | O que falta |
 |----------|--------|-----------|-------------|
-| RingBuffer sobrescreve o mais antigo | ✅ | `test/test_ring_buffer/test_main.cpp:31` | — |
+| RingBuffer sobrescreve o mais antigo | ✅ | `firmware/test/host/test_ring_buffer/test_main.cpp:31` | — |
 | Teste de tabela de tags cheia | ❌ | — | caso não testado em `test_tag_level_filter` |
 
 ✅ cumprido · ⚠️ parcial ou não verificável sem execução/hardware · ❌ ausente.
