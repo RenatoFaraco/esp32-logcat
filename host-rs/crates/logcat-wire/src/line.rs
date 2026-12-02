@@ -282,6 +282,11 @@ fn looks_like_log(data: &[u8]) -> bool {
     (1..=MAX_JUNK).any(|junk| data.get(junk..junk + HEADER).is_some_and(matches_template))
 }
 
+/// Whether the data starts with a whole header; the level letter may be any byte.
+pub(crate) fn is_header(data: &[u8]) -> bool {
+    data.get(..HEADER).is_some_and(matches_template)
+}
+
 fn matches_template(data: &[u8]) -> bool {
     data.iter()
         .zip(TEMPLATE)

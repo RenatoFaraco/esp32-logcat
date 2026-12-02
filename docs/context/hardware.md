@@ -107,7 +107,11 @@ pedaço de linha). Como eles chegam, e como o host trata isso: item 7.
 
 Na ponte, `RTS` controla o EN (reset) e `DTR` o GPIO9 (modo de gravação). Abrir a porta com
 essas linhas ativas segura o chip em reset ou o joga no modo de download. Ferramentas devem
-abrir com `DTR` e `RTS` soltos.
+abrir com `DTR` e `RTS` soltos. No Linux o kernel ativa as duas por um instante ao abrir, e não
+há como evitar (não testado nesta placa): solte `DTR` antes de `RTS`.
+
+No Windows, a CH340K não tem número de série USB: o que o crate `serialport` devolve como tal é
+o começo do ID da instância (`6`), que não identifica a placa. O host usa a localização USB.
 
 **5. Reset pelo EN pode derrubar a USB nativa de vez (com hub)**
 

@@ -61,7 +61,7 @@ esp32-logcat/
 │       ├── host/             testes do núcleo no PC: CMake + Unity + ctest (presets native/asan/tsan)
 │       └── target/           testes na placa: app de teste do IDF (LittleFS, NVS)
 ├── host-rs/                  host em Rust (ADR-014): logcat-wire (formato, sem I/O),
-│                             logcat-serial e esp-logcat (esqueletos até a #97)
+│                             logcat-serial (portas, reconexão), esp-logcat (CLI)
 └── host/                     ferramenta Python `esp-logcat`, congelada (só correções)
     ├── pyproject.toml
     ├── src/esp_logcat/       backend (transport, parser, filtros) + render; tui/ (Textual)

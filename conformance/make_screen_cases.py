@@ -1,0 +1,124 @@
+"""Writes conformance/screen_cases.tsv: a device line as plain text on the screen (ADR-008).
+
+Usage (repository root): python conformance/make_screen_cases.py
+
+What is on the screen is what the device wrote, so grep finds it: no added text, no wrapping.
+Device text is data. Characters that act on the terminal or on the layout (categories Cc, Cf,
+Zl, Zp) are shown as ASCII escapes: \\x1b, \\u202E, \\U000E0041. A damaged line of ours is
+shown with its reason and only printable ASCII. The expectations are written by hand; no host
+is the oracle.
+
+TSV columns: name, line_hex (as the splitter gives it), text_hex (UTF-8).
+Lines starting with '#' are comments.
+"""
+
+from pathlib import Path
+
+OUT = Path(__file__).with_name("screen_cases.tsv")
+
+LOG = b"0042:000137 0000123456 W PRESSURE: reading out of range (4.71 V)"
+B = chr(92)  # a backslash
+REPLACEMENT = chr(0xFFFD)
+
+
+def raw(name: str, text: str, shown: str) -> tuple:
+    """A raw line: text in, text on the screen."""
+    return (name, text.encode("utf-8") + b"\n", shown)
+
+
+CASES = [
+    # ---------------------------------------------------------------- log and ESP-IDF lines
+    ("log", LOG + b"\n", LOG.decode()),
+    (
+        "log_truncated",
+        b"0000:000001 0000000001 I APP: " + b"a" * 124 + b"...\n",
+        "0000:000001 0000000001 I APP: " + "a" * 124 + "...",
+    ),
+    (
+        "log_empty_message",
+        b"0000:000001 0000000001 I APP: \n",
+        "0000:000001 0000000001 I APP: ",
+    ),
+    (
+        "log_markup_is_literal",
+        b"0000:000001 0000000001 I APP: [bold red]x[/] %s {}\n",
+        "0000:000001 0000000001 I APP: [bold red]x[/] %s {}",
+    ),
+    ("idf", b"I (253) boot: ready\n", "I (253) boot: ready"),
+    ("idf_colors_removed", b"\x1b[0;31mE (1) wifi: x\x1b[0m\n", "E (1) wifi: x"),
+    ("idf_leading_zeros", b"I (00253) boot: x\n", "I (253) boot: x"),
+    ("idf_control_in_message", b"I (1) a: x\x07y\n", "I (1) a: x" + B + "x07y"),
+    # ---------------------------------------------------------------- raw lines
+    raw("raw", "ESP-ROM:esp32c3-api1-20210207", "ESP-ROM:esp32c3-api1-20210207"),
+    raw("raw_empty", "", ""),
+    raw("raw_lone_esc", "a\x1bb", "a" + B + "x1bb"),
+    raw("raw_bell", "bell\x07", "bell" + B + "x07"),
+    raw("raw_tab", "tab\there", "tab" + B + "x09here"),
+    raw("raw_nul", "a\x00b", "a" + B + "x00b"),
+    raw("raw_del", "del\x7f", "del" + B + "x7f"),
+    raw("raw_c1", "c1" + chr(0x9B), "c1" + B + "x9b"),
+    raw("raw_cr_in_the_middle", "a\rb", "a" + B + "x0db"),
+    raw("raw_osc", "\x1b]0;title\x07", B + "x1b]0;title" + B + "x07"),
+    raw("raw_soft_hyphen", "a" + chr(0xAD) + "b", "a" + B + "xadb"),
+    raw("raw_first_two_byte_code", "<" + chr(0x600) + ">", "<" + B + "u0600>"),
+    raw("raw_zero_width_space", "a" + chr(0x200B) + "b", "a" + B + "u200Bb"),
+    raw("raw_line_separator", "a" + chr(0x2028) + "b", "a" + B + "u2028b"),
+    raw("raw_paragraph_separator", "a" + chr(0x2029) + "b", "a" + B + "u2029b"),
+    raw("raw_bidi_override", "a" + chr(0x202E) + "b", "a" + B + "u202Eb"),
+    raw("raw_bom", "a" + chr(0xFEFF) + "b", "a" + B + "uFEFFb"),
+    raw("raw_beyond_the_bmp", "a" + chr(0xE0041) + "b", "a" + B + "U000E0041b"),
+    raw("raw_printable_unicode", "temp 25 " + chr(0xB0) + "C", "temp 25 " + chr(0xB0) + "C"),
+    raw("raw_backslash_is_literal", "C:" + B + "x1b", "C:" + B + "x1b"),
+    ("raw_not_utf8", b"a\xffb\n", "a" + REPLACEMENT + "b"),
+    ("raw_tail_without_newline", b"tail", "tail"),
+    # ---------------------------------------------------------------- damaged lines of ours
+    (
+        "invalid_garbage",
+        b"0042:000137 00001\xff3456 I APP: x\n",
+        "!! garbage: 0042:000137 00001" + B + "xff3456 I APP: x",
+    ),
+    ("invalid_torn_closed_with_del", b"0042:0001\x7f\n", "!! torn: 0042:0001" + B + "x7f"),
+    ("invalid_torn", b"0042:00", "!! torn: 0042:00"),
+    (
+        "invalid_utf8_is_bytes",
+        LOG[:40] + "é".encode() + b"\n",
+        "!! garbage: " + LOG[:40].decode() + B + "xc3" + B + "xa9",
+    ),
+    (
+        "invalid_level",
+        LOG[:23] + b"?" + LOG[24:] + b"\n",
+        "!! bad_level: " + LOG.decode()[:23] + "?" + LOG.decode()[24:],
+    ),
+    ("invalid_crlf", LOG + b"\r\n", "!! garbage: " + LOG.decode() + B + "x0d"),
+    # ---------------------------------------------------------------- replies and dump markers
+    ("reply_data", b"#> 7 fw=0.3.0 proto=1\n", "#> 7 fw=0.3.0 proto=1"),
+    ("reply_ok", b"#. 7 ok\n", "#. 7 ok"),
+    ("reply_error", b"#! 3 full tag table full\n", "#! 3 full tag table full"),
+    ("reply_error_without_text", b"#! 3 bad_args\n", "#! 3 bad_args"),
+    ("reply_manual_id", b"#. - ok\n", "#. - ok"),
+    ("dump_begin", b"#BEGIN 4 log.0 4096\n", "#BEGIN 4 log.0 4096"),
+    ("dump_end_lowercase", b"#END 4 00A1B2C3\n", "#END 4 00a1b2c3"),
+]
+
+
+def render() -> str:
+    names = [case[0] for case in CASES]
+    assert len(names) == len(set(names)), "case names must be unique"
+    rows = [
+        "# Generated by conformance/make_screen_cases.py: edit that file, not this one.",
+        "# version: 1 (a line as plain text on the screen)",
+        f"# cases: {len(CASES)}",
+        "# name\tline_hex\ttext_hex",
+    ]
+    for name, data, text in CASES:
+        rows.append("\t".join([name, data.hex(), text.encode("utf-8").hex()]))
+    return "\n".join(rows) + "\n"
+
+
+def main() -> None:
+    OUT.write_text(render(), encoding="ascii", newline="\n")
+    print(f"{OUT}: {len(CASES)} cases")
+
+
+if __name__ == "__main__":
+    main()

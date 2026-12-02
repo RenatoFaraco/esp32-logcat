@@ -1,6 +1,6 @@
 [package]
 name = "logcat-serial"
-description = "Serial ports for esp32-logcat (#97)."
+description = "Serial ports for esp32-logcat: discovery, opening without resetting the board, reconnection."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,3 +9,6 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+serialport = { version = "4.10", default-features = false, features = ["usbportinfo-location"] }
