@@ -75,6 +75,16 @@ fn a_filter_that_hides_nothing_says_nothing() {
 }
 
 #[test]
+fn the_reason_of_a_restart_is_escaped() {
+    let bytes = b"rst:0x1 (\x07\x1b]0;x),boot:0xc\n".to_vec();
+    let (_, err) = run(&[], vec![connected(), Event::Bytes(bytes)]);
+    assert!(
+        err.contains("-- restart #1 \u{b7} \\x07\\x1b]0;x --\n"),
+        "{err}"
+    );
+}
+
+#[test]
 fn the_torn_tail_and_the_notices_of_a_drop() {
     let lost = Event::Disconnected {
         port: "COM6".to_owned(),

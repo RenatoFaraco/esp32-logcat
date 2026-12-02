@@ -13,6 +13,8 @@ A restart is told once, by whatever shows it first:
 - a line of ours: boot, seq, uptime or the ROM banner (stream_cases.tsv).
 The clock of the ESP-IDF lines starts before the `uptime` of ours (the bootloader counts): they
 are never compared. A log that begins with a boot did not see a restart.
+
+Known limits, kept by cases named limit_*.
 """
 
 import importlib
@@ -231,6 +233,34 @@ CASES = [
         ],
         summary(logs=2, idf=1, raw=1, restarts=1),
     ),
+    (
+        "banner_and_a_clock_a_little_back",
+        [feed(wire(idf(900), "ESP-ROM:x", "rst:damaged", idf(24)))],
+        [*shown(idf(900), "ESP-ROM:x", "rst:damaged"), back(1, 900, 24), line(idf(24))],
+        summary(idf=2, raw=2, restarts=1),
+    ),
+    (
+        "only_the_first_line_after_the_banner_is_strict",
+        [feed(wire(idf(20), "ESP-ROM:x", idf(24), idf(23)))],
+        shown(idf(20), "ESP-ROM:x", idf(24), idf(23)),
+        summary(idf=3, raw=1),
+    ),
+    (
+        "banner_clock_and_our_lines_count_once",
+        [feed(wire(idf(9000), log(9, 9000), "ESP-ROM:x", idf(24), log(0, 5)))],
+        [
+            *shown(idf(9000), log(9, 9000), "ESP-ROM:x"),
+            back(1, 9000, 24),
+            *shown(idf(24), log(0, 5)),
+        ],
+        summary(logs=2, idf=2, raw=1, restarts=1),
+    ),
+    (
+        "limit_a_log_of_plain_text_begins_with_the_first_boot",
+        [feed(wire("hello", RST, "hello", RST))],
+        [*shown("hello", RST, "hello"), restart(1, "POWERON"), line(RST)],
+        summary(raw=4, restarts=1),
+    ),
     # ---------------------------------------------------------------- the clock of ESP-IDF
     (
         "idf_clock_back",
@@ -282,6 +312,28 @@ CASES = [
         ],
         summary(logs=2, idf=2, restarts=1),
     ),
+    (
+        "limit_small_steps_back",
+        [feed(wire(idf(5000), idf(4200), idf(3400)))],
+        shown(idf(5000), idf(4200), idf(3400)),
+        summary(idf=3),
+    ),
+    (
+        "limit_a_restart_next_to_the_wrap",
+        [feed(wire(idf(0xFFFF_FFFF - 59_999), idf(59_999)))],
+        shown(idf(0xFFFF_FFFF - 59_999), idf(59_999)),
+        summary(idf=2),
+    ),
+    (
+        "limit_a_wrap_seen_late",
+        [feed(wire(idf(0xFFFF_FFFF - 60_000), idf(5)))],
+        [
+            line(idf(0xFFFF_FFFF - 60_000)),
+            back(1, 0xFFFF_FFFF - 60_000, 5),
+            line(idf(5)),
+        ],
+        summary(idf=2, restarts=1),
+    ),
     # ---------------------------------------------------------------- the port dropped
     (
         "idf_clock_back_after_a_reconnection",
@@ -314,6 +366,67 @@ CASES = [
         ["connect", feed(wire(idf(900))), "drop", "connect", feed(wire("text"))],
         ["connect", line(idf(900)), "drop", "connect", line("text")],
         summary(idf=1, raw=1, reconnects=1),
+    ),
+    (
+        "boot_loop_across_a_drop",
+        ["connect", feed(wire(RST)), "drop", "connect", feed(wire(RST))],
+        [
+            "connect",
+            restart(1, "POWERON"),
+            line(RST),
+            "drop",
+            "connect",
+            restart(2, "POWERON"),
+            line(RST),
+        ],
+        summary(raw=2, restarts=2, reconnects=1),
+    ),
+    (
+        "rom_line_without_its_newline",
+        ["connect", feed(wire(idf(9000)) + b"rst:0x1 (POWERON),boot:0xc"), "drop"],
+        [
+            "connect",
+            line(idf(9000)),
+            restart(1, "POWERON"),
+            line("rst:0x1 (POWERON),boot:0xc"),
+            "drop",
+        ],
+        summary(idf=1, raw=1, restarts=1),
+    ),
+    (
+        "stale_head_glued_to_the_banner_of_a_restart",
+        ["connect", feed(wire(log(9, 9000))), "drop", "connect"]
+        + [feed(wire(pipeline.STALE + "ESP-ROM:x", RST, log(0, 5)))],
+        ["connect", line(log(9, 9000)), "drop", "connect"]
+        + [line("!! torn: " + pipeline.STALE), line("ESP-ROM:x"), restart(1, "POWERON")]
+        + shown(RST, log(0, 5)),
+        summary(logs=2, raw=2, invalid=1, reasons="torn 1", restarts=1, reconnects=1),
+    ),
+    (
+        "rom_line_cut_by_the_fifo",
+        ["connect", feed(wire(log(9, 9000))), "drop", "connect"]
+        + [feed(b"rst:0x15 (USB_" + wire(log(0, 5)))],
+        ["connect", line(log(9, 9000)), "drop", "connect"]
+        + [line("rst:0x15 (USB_")]
+        + [restart(1, "boot 0000 seq 000009 -> boot 0000 seq 000000"), line(log(0, 5))],
+        summary(logs=2, raw=1, restarts=1, reconnects=1),
+    ),
+    (
+        "our_lines_then_the_idf_clock_after_a_reconnection",
+        ["connect", feed(wire(idf(9100), log(9, 9000))), "drop", "connect"]
+        + [feed(wire(log(0, 5), idf(24)))],
+        ["connect", *shown(idf(9100), log(9, 9000)), "drop", "connect"]
+        + [restart(1, "boot 0000 seq 000009 -> boot 0000 seq 000000")]
+        + shown(log(0, 5), idf(24)),
+        summary(logs=2, idf=2, restarts=1, reconnects=1),
+    ),
+    (
+        "limit_two_restarts_before_a_line_of_ours",
+        ["connect", feed(wire(log(9, 9000), RST, idf(24))), "drop", "connect"]
+        + [feed(wire(log(0, 30)))],
+        ["connect", line(log(9, 9000)), restart(1, "POWERON"), *shown(RST, idf(24))]
+        + ["drop", "connect", line(log(0, 30))],
+        summary(logs=2, idf=1, raw=1, restarts=1, reconnects=1),
     ),
     # ---------------------------------------------------------------- lines of ours
     (

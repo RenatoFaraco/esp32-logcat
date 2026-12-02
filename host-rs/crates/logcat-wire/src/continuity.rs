@@ -157,8 +157,8 @@ pub struct Continuity {
     /// The clock of the last ESP-IDF line. It starts before the `uptime` of ours (the bootloader
     /// counts): they are never compared. It survives a reconnection.
     last_idf_ms: Option<u64>,
-    /// No ESP-IDF line yet in this connection.
-    idf_reconnected: bool,
+    /// No ESP-IDF line yet since the connection or the ROM banner: any step back is a restart.
+    idf_strict: bool,
     /// Something of a boot was seen: a ROM line is not the beginning of the log.
     seen: bool,
 }
@@ -180,7 +180,7 @@ impl Continuity {
             self.before_reconnect = Some(last);
         }
         self.recent_lost.clear();
-        self.idf_reconnected = true;
+        self.idf_strict = true;
     }
 
     /// The splitter cut a line.
@@ -193,6 +193,7 @@ impl Continuity {
         match line {
             Line::Raw(text) if text.starts_with(ROM_BANNER) => {
                 self.booted = true;
+                self.idf_strict = true;
                 None
             }
             Line::Raw(text) => rom_reset(text).and_then(|reason| self.observe_rom(reason)),
@@ -226,8 +227,8 @@ impl Continuity {
 
     fn observe_idf(&mut self, now: u64) -> Option<Notice> {
         let last = self.last_idf_ms.replace(now);
-        // Lines of two tasks may come a little out of order, but not across a reconnection.
-        let tolerance = if core::mem::take(&mut self.idf_reconnected) {
+        // Lines of two tasks may come a little out of order, but not across a reconnection or a boot.
+        let tolerance = if core::mem::take(&mut self.idf_strict) {
             0
         } else {
             UPTIME_TOLERANCE_MS
@@ -342,7 +343,7 @@ impl Continuity {
     }
 }
 
-/// The reason in a whole line like `rst:0x1 (POWERON),boot:0xc (SPI_FAST_FLASH_BOOT)`.
+/// The reason in a line that starts like `rst:0x1 (POWERON),boot:0xc (SPI_FAST_FLASH_BOOT)`.
 fn rom_reset(text: &str) -> Option<&str> {
     let (code, rest) = text.strip_prefix("rst:0x")?.split_once(" (")?;
     let (reason, boot) = rest.split_once("),boot:0x")?;
@@ -370,7 +371,7 @@ fn uptime_went_back(previous: u32, current: u32) -> bool {
 }
 
 fn went_back(previous: u64, current: u64, tolerance_ms: u32) -> bool {
-    let before_the_wrap = u64::from(u32::MAX - UPTIME_WRAP_MARGIN_MS)..=u64::from(u32::MAX);
+    let before_the_wrap = u64::from(u32::MAX - UPTIME_WRAP_MARGIN_MS) + 1..=u64::from(u32::MAX);
     if before_the_wrap.contains(&previous) && current < u64::from(UPTIME_WRAP_MARGIN_MS) {
         return false; // 32-bit milliseconds wrap after about 49.7 days
     }
