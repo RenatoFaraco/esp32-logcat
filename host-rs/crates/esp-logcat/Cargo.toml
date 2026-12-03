@@ -20,3 +20,6 @@ jiff = "0.2"
 unicode-general-category = "1"
 logcat-serial = { path = "../logcat-serial" }
 logcat-wire = { path = "../logcat-wire" }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
+# The conversion from the colors of `render` (anstyle), for the TUI.
+ratatui-core = { version = "0.1", features = ["anstyle"] }

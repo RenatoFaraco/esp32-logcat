@@ -57,6 +57,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Rust host: `esp-logcat tui` (#100), on ratatui + crossterm. It has the keys and the status line
+  of the Textual TUI: space pause/follow, `f` live filter, `t` PC time, `c` clear, `q` or
+  Ctrl+C quit; scrolling with the arrows, PgUp/PgDn, Home/End and the mouse wheel. It also
+  takes `--replay FILE`, `--lenient` and `--save`. It keeps the last 10 000 events. A worker
+  thread reads the port or the file and sends events through a bounded queue, so a big replay
+  is paced by the screen. The summary is printed when the TUI closes.
 - Rust host: colors, `--time`, `--save` and `esp-logcat replay` (#99). A session saved by one
   host replays in the other with the same lines, byte for byte, and the same summary, except
   for the restart notices that only the Rust host sees (#98). Colors follow the Python
