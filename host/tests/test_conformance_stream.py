@@ -28,7 +28,17 @@ from esp_logcat.session import HEADER, SessionWriter, parse_time
 from esp_logcat.stats import StreamStats
 
 CONFORMANCE = Path(__file__).resolve().parents[2] / "conformance"
-SUITES = ("classify", "stream", "frame", "session", "filter", "screen", "pipeline", "restart")
+SUITES = (
+    "classify",
+    "stream",
+    "frame",
+    "session",
+    "filter",
+    "screen",
+    "pipeline",
+    "restart",
+    "replay",
+)
 
 
 def load(suite: str) -> list[list[str]]:
