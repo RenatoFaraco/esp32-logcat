@@ -193,6 +193,17 @@ CASES = [
         summary(raw=2, overflows=1),
     ),
     (
+        "overflow_in_the_middle_of_a_read",
+        [feed(wire("a") + b"x" * 1030 + b"\n" + wire("b"))],
+        [
+            line("a"),
+            note("overflow", "over 1024 bytes without a newline: line cut, rest discarded"),
+            line("x" * 1024),
+            line("b"),
+        ],
+        summary(raw=3, overflows=1),
+    ),
+    (
         "invalid_reasons_in_alphabetical_order",
         [feed(wire(log(1, 10).replace("I", "?", 1)) + b"\x00" + wire(log(2, 20)) + b"0000:0")],
         [

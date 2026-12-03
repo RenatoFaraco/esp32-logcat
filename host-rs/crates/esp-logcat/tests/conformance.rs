@@ -11,11 +11,14 @@
 mod support;
 
 use std::fmt::Write as _;
+use std::io;
+use std::sync::{Arc, Mutex};
 
 use esp_logcat::filter::{Filter, Problem};
 use esp_logcat::pipeline::{Event, Pipeline};
 use esp_logcat::render;
 use logcat_wire::line::{IdfLine, Level, Line, LogLine, classify};
+use logcat_wire::session::Timestamp;
 use support::{Row, bytes, check, same, utf8};
 
 fn log(tag: &str, level: Level) -> Line {
@@ -106,7 +109,8 @@ fn hex(text: &str) -> String {
 
 fn described(event: &Event) -> String {
     match event {
-        Event::Line(line) => format!("line:{}", hex(&render::line(line))),
+        Event::Line(line, None) => format!("line:{}", hex(&render::line(line))),
+        Event::Line(line, Some(time)) => format!("line@{time}:{}", hex(&render::line(line))),
         Event::Notice(_, text) if text == "connect" || text == "drop" => text.clone(),
         Event::Notice(kind, text) => format!("note:{}:{}", kind.name(), hex(text)),
     }
@@ -147,17 +151,81 @@ fn restarts() {
     }
 }
 
-/// The Python host puts the notice before the other lines of the same read.
+/// The file `f` read `cut` bytes at a time.
+fn replayed(data: &[u8], lenient: bool, cut: usize) -> (Vec<String>, String) {
+    let mut pipeline = Pipeline::file(lenient);
+    let mut events = pipeline.source("replaying f".to_owned());
+    for piece in data.chunks(cut) {
+        events.extend(pipeline.feed(piece));
+    }
+    events.extend(pipeline.finish());
+    (events.iter().map(described).collect(), pipeline.summary())
+}
+
 #[test]
-fn the_notice_of_a_cut_comes_right_before_its_line() {
-    let mut pipeline = Pipeline::default();
-    let mut data = b"a\n".to_vec();
-    data.extend([b'x'; 1030]);
-    data.extend(b"\nb\n");
-    let kinds: Vec<bool> = pipeline
-        .feed(&data)
-        .iter()
-        .map(|event| matches!(event, Event::Notice(..)))
-        .collect();
-    assert_eq!(kinds, [false, true, false, false]);
+fn replay() {
+    for cut in [usize::MAX, 1, 7] {
+        check("replay", |row| {
+            let (shown, summary) = replayed(&bytes(&row[2]), row[1] == "lenient", cut);
+            same(&shown.join(" "), &row[3])?;
+            same(&summary, &row[4])
+        });
+    }
+}
+
+/// What `--save` wrote, shared with the test.
+#[derive(Clone, Default)]
+struct Saved(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Saved {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn save_time() -> Timestamp {
+    Timestamp::parse(b"2026-11-08T10:15:02.120").unwrap()
+}
+
+fn save_case(row: &Row, cut: usize) -> Result<(), String> {
+    let saved = Saved::default();
+    let mut pipeline = Pipeline::live(Some(save_time));
+    pipeline.record(Box::new(saved.clone()), save_time);
+    let mut events = Vec::new();
+    for step in row[1].split_whitespace() {
+        match step {
+            "connect" => events.extend(pipeline.connected("connected to COM6".to_owned())),
+            "drop" => events.extend(pipeline.disconnected("COM6: connection lost".to_owned())),
+            "wait" => {
+                events.extend(pipeline.waiting("waiting for COM6: not available".to_owned()));
+            }
+            _ => {
+                let data = bytes(step.strip_prefix("feed:").expect("a step"));
+                for piece in data.chunks(cut) {
+                    events.extend(pipeline.feed(piece));
+                }
+            }
+        }
+    }
+    events.extend(pipeline.finish());
+    let file = saved.0.lock().unwrap().clone();
+    same(&file, &bytes(&row[2]))?;
+    // What was saved replays as it was shown.
+    let (mut again, summary) = replayed(&file, false, usize::MAX);
+    again.remove(0); // the source notice
+    let shown: Vec<String> = events.iter().map(described).collect();
+    same(&again, &shown)?;
+    same(&summary, &pipeline.summary())
+}
+
+#[test]
+fn save() {
+    for cut in [usize::MAX, 1, 7] {
+        check("save", |row| save_case(row, cut));
+    }
 }

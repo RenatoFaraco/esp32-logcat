@@ -149,7 +149,7 @@ ADR-005): muda o build, e entra uma API C na fronteira do componente.
       `TAG:L` (#97)
 - [x] Detecção de reinício: linha `rst:` da ROM e, onde ela não chega, queda da porta +
       regressão do timestamp (#98)
-- [ ] Cores, `--save` e `replay`
+- [x] Cores, `--time`, `--save` e `replay`, com sessões trocadas entre os dois hosts (#99)
 - [ ] `tui` com `ratatui`
 - [ ] `shell` e `dump` (CRC do bloco)
 - [ ] Host Rust oficial: Python aposentado, `host-rs/` → `host/`, binários nos releases

@@ -446,8 +446,9 @@ def _detect_encoding(head: bytes) -> tuple[codecs.IncrementalDecoder | None, byt
             return codecs.getincrementaldecoder(encoding)("replace"), head[len(bom) :]
     # UTF-16 without a BOM: ASCII text has a NUL in every other byte. Device logs never contain
     # NUL bytes, so a mostly-NUL half is a reliable sign.
-    even, odd = head[0::2], head[1::2]
-    if len(head) >= 4:
+    sample = head[: FileTransport._SNIFF_BYTES]  # however many bytes the first read gave
+    even, odd = sample[0::2], sample[1::2]
+    if len(sample) >= 4:
         if odd.count(0) > len(odd) * 0.4 and even.count(0) < len(even) * 0.1:
             return codecs.getincrementaldecoder("utf-16-le")("replace"), head
         if even.count(0) > len(even) * 0.4 and odd.count(0) < len(odd) * 0.1:

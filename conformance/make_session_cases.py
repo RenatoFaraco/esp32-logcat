@@ -110,6 +110,11 @@ CASES = [
     ("raw_time_garbage", "ignored", raw(LOG, "garbage"), ()),
     ("notice_time_unknown", "ignored", notice("connected", "x", "-"), ()),
     ("notice_time_garbage", "ignored", notice("connected", "x", "garbage"), ()),
+    # The program stopped in the middle of writing it.
+    ("raw_without_newline", "ignored", raw(b"0000").removesuffix(b"\n"), ()),
+    # Cut after an even number of digits: it would pass for a shorter line.
+    ("raw_cut_in_its_hex", "ignored", raw(b"0000:000001")[:-3], ()),
+    ("notice_without_newline", "ignored", notice("connected", "x").removesuffix(b"\n"), ()),
     # ---------------------------------------------------------------- lines without a valid time
     ("no_time", "read_line", LOG, ("-", hexed(LOG))),
     (
