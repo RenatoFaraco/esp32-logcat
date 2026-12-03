@@ -150,7 +150,7 @@ ADR-005): muda o build, e entra uma API C na fronteira do componente.
 - [x] Detecção de reinício: linha `rst:` da ROM e, onde ela não chega, queda da porta +
       regressão do timestamp (#98)
 - [x] Cores, `--time`, `--save` e `replay`, com sessões trocadas entre os dois hosts (#99)
-- [ ] `tui` com `ratatui`
+- [x] `tui` com `ratatui`: mesmas teclas e linha de status da TUI Textual (#100)
 - [ ] `shell` e `dump` (CRC do bloco)
 - [ ] Host Rust oficial: Python aposentado, `host-rs/` → `host/`, binários nos releases
 - **Pronto quando:** critérios do [PRD do host em Rust](../context/prd/rust-host.md) §6 →
