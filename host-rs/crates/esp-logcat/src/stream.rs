@@ -9,6 +9,7 @@ use logcat_serial::{Event as Input, Stop, Transport};
 use crate::filter::Filter;
 use crate::pipeline::{Event, NoticeKind, Pipeline};
 use crate::render::{self, Styled};
+use crate::source;
 
 /// How often a stop is looked for while nothing arrives.
 const TICK: Duration = Duration::from_millis(100);
@@ -78,12 +79,7 @@ impl<O: Write, E: Write> Stream<O, E> {
 
     /// Takes what the transport gives.
     pub fn take(&mut self, input: Input) -> io::Result<Flow> {
-        let events = match input {
-            Input::Bytes(data) => self.pipeline.feed(&data),
-            Input::Connected { .. } => self.pipeline.connected(input.to_string()),
-            Input::Disconnected { .. } => self.pipeline.disconnected(input.to_string()),
-            Input::Waiting(_) => self.pipeline.waiting(input.to_string()),
-        };
+        let events = source::take(&mut self.pipeline, input);
         self.show(events)
     }
 

@@ -11,7 +11,8 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 use esp_logcat::filter::Filter;
 use esp_logcat::pipeline::{Pipeline, reason};
 use esp_logcat::render;
-use esp_logcat::stream::{Flow, Stream, follow};
+use esp_logcat::source::read_file;
+use esp_logcat::stream::{Stream, follow};
 use logcat_serial::{Options, Stop, System, Transport, choose, list};
 use logcat_wire::session::Timestamp;
 
@@ -45,8 +46,6 @@ const SAVE_HELP: &str = "Save the whole session (every line, unfiltered, with th
 const USAGE: u8 = 2;
 /// The shell's code for a program ended by Ctrl+C.
 const INTERRUPTED: i32 = 130;
-/// A read of the file at a time: a pipe from a running program is shown as it arrives.
-const CHUNK: usize = 64 * 1024;
 
 #[derive(Parser)]
 #[command(
@@ -219,7 +218,9 @@ fn replay(args: ReplayArgs) -> io::Result<ExitCode> {
     if stdin && io::stdin().is_terminal() {
         text += " from the terminal (end with Ctrl+Z, Enter; or pipe a file in)";
     }
-    let failed = read_file(&mut stream, &mut input, &name, text, &stop)?;
+    let failed = read_file(&mut input, &name, text, &stop, |step| {
+        stream.apply(|pipeline| step.apply(pipeline))
+    })?;
     stream.summary();
     // A read error must not look like a whole replay.
     Ok(if failed {
@@ -227,43 +228,6 @@ fn replay(args: ReplayArgs) -> io::Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
-}
-
-/// Feeds the file to the stream. `true` when it could not be read to its end.
-fn read_file(
-    stream: &mut Stream<impl Write, impl Write>,
-    input: &mut dyn Read,
-    name: &str,
-    source: String,
-    stop: &Stop,
-) -> io::Result<bool> {
-    if stream.apply(|pipeline| pipeline.source(source))? == Flow::Closed {
-        return Ok(false);
-    }
-    let mut buffer = vec![0; CHUNK];
-    while !stop.is_set() {
-        let flow = match input.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(size) => {
-                let data = buffer.get(..size).unwrap_or_default();
-                stream.apply(|pipeline| pipeline.feed(data))?
-            }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => Flow::Continue,
-            Err(error) => {
-                let text = format!("{name}: read error ({})", reason(&error));
-                stream.apply(|pipeline| pipeline.disconnected(text))?;
-                return Ok(true);
-            }
-        };
-        if flow == Flow::Closed {
-            return Ok(false);
-        }
-    }
-    // After Ctrl+C the line in progress is not torn: it was not read to its end.
-    if !stop.is_set() {
-        stream.apply(Pipeline::finish)?;
-    }
-    Ok(false)
 }
 
 /// Colors where the output is a terminal that shows them, and `NO_COLOR` is not set.
