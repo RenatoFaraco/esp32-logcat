@@ -246,10 +246,14 @@ host (Rust, ADR-014) precisa ler e escrever igual.
 
 - Lacunas, reinícios e afins **não** são gravados: o `replay` os calcula de novo das linhas.
 - **Leitura:**
+  - BOM (UTF-8, UTF-16 LE/BE) e UTF-16 sem BOM (reconhecido pelos `\0`) são resolvidos ao
+    ler o arquivo, antes do cabeçalho: o resto da leitura vê UTF-8;
   - a primeira linha decide: só um arquivo cujo primeiro registro é exatamente o cabeçalho,
     `\n` incluído (um cabeçalho com `\r\n` não vale), é sessão; senão, todas as linhas são do
     dispositivo, inclusive as `#`;
-  - registro `#` desconhecido ou danificado é ignorado;
+  - registro `#` desconhecido ou danificado é ignorado, inclusive o que não tem `\n` final
+    (o programa parou no meio da gravação): um `raw` cortado num número par de dígitos
+    não vira uma linha mais curta;
   - numa sessão, uma linha sem `#` e sem a hora no formato acima seguida de espaço não é
     ignorada: segue como linha do dispositivo, com hora desconhecida;
   - hora com a forma certa mas data inválida: é retirada da linha, e a hora fica

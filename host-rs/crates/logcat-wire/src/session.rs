@@ -196,6 +196,10 @@ pub fn read_record(record: &[u8]) -> Option<Record> {
 }
 
 fn read_metadata(record: &[u8]) -> Option<Record> {
+    // Without its newline, it was cut while being written.
+    if !record.ends_with(b"\n") {
+        return None;
+    }
     let text = String::from_utf8_lossy(record);
     let text = text.trim_end_matches(['\r', '\n']);
     let mut parts = text.splitn(4, ' ');

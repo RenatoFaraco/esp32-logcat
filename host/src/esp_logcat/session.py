@@ -104,7 +104,10 @@ def split_timed(raw: bytes) -> tuple[datetime | None, bytes] | None:
 
 def parse_metadata(raw: bytes) -> tuple[str, datetime | None, Notice | bytes] | None:
     """A `#` record: ("notice", time, Notice) or ("raw", time, bytes); None to ignore it
-    (the header, comments, unknown or damaged records)."""
+    (the header, comments, unknown or damaged records). A record without its newline was cut
+    while being written: damaged."""
+    if not raw.endswith(b"\n"):
+        return None
     parts = raw.rstrip(b"\r\n").decode("utf-8", "replace").split(" ", 3)
     if len(parts) < 4 or parts[0] != "#":
         return None

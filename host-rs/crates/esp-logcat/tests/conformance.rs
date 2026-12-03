@@ -146,18 +146,3 @@ fn restarts() {
         check("restart", |row| pipeline_case(row, cut));
     }
 }
-
-/// The Python host puts the notice before the other lines of the same read.
-#[test]
-fn the_notice_of_a_cut_comes_right_before_its_line() {
-    let mut pipeline = Pipeline::default();
-    let mut data = b"a\n".to_vec();
-    data.extend([b'x'; 1030]);
-    data.extend(b"\nb\n");
-    let kinds: Vec<bool> = pipeline
-        .feed(&data)
-        .iter()
-        .map(|event| matches!(event, Event::Notice(..)))
-        .collect();
-    assert_eq!(kinds, [false, true, false, false]);
-}

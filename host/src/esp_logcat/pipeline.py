@@ -200,13 +200,22 @@ def events(
             continue
         if saved_file and len(head) < len(HEADER):
             head += item[: len(HEADER) - len(head)]
-        overflows = splitter.overflows
-        lines = splitter.feed(item)
-        for _ in range(splitter.overflows - overflows):
-            yield from notice(overflow_notice())
-        yield from received(lines)
+        # A line at a time, so that the notice of a cut comes right before its line and not
+        # before the other lines of the same read (where depends on how the bytes were cut).
+        for piece in _by_line(item) if framer is None else [item]:
+            overflows = splitter.overflows
+            lines = splitter.feed(piece)
+            for _ in range(splitter.overflows - overflows):
+                yield from notice(overflow_notice())
+            yield from received(lines)
     tail = splitter.flush()
     if lenient and saved_file:
         # A file edited by hand often ends without a final newline: not a torn line.
         tail = [raw + b"\n" for raw in tail]
     yield from received(tail)
+
+
+def _by_line(data: bytes) -> list[bytes]:
+    """The pieces of `data` up to each newline, the newline included."""
+    pieces = re.split(rb"(?<=\n)", data)
+    return [piece for piece in pieces if piece]
