@@ -326,6 +326,18 @@ impl Pipeline {
         self.continuity.counters()
     }
 
+    /// Device lines so far, of every kind.
+    #[must_use]
+    pub fn lines(&self) -> u64 {
+        self.log + self.idf + self.raw + self.replies + self.invalid()
+    }
+
+    /// Invalid lines so far.
+    #[must_use]
+    pub fn invalid(&self) -> u64 {
+        self.invalid.values().sum()
+    }
+
     /// The statistics in a line.
     #[must_use]
     pub fn summary(&self) -> String {

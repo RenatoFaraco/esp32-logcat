@@ -10,9 +10,10 @@ use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use esp_logcat::filter::Filter;
 use esp_logcat::pipeline::{Pipeline, reason};
-use esp_logcat::render;
+use esp_logcat::render::{self, Span, Styled};
 use esp_logcat::source::read_file;
 use esp_logcat::stream::{Stream, follow};
+use esp_logcat::tui::worker::Source;
 use logcat_serial::{Options, Stop, System, Transport, choose, list};
 use logcat_wire::session::Timestamp;
 
@@ -36,6 +37,14 @@ const REPLAY_HELP: &str = concat!(
 replay reads a saved log (from `esp-logcat stream > file`, `--save`, a dump, a capture) through
 the same pipeline as stream: colors, filters, gap and restart notices, summary. Files saved by
 Windows PowerShell 5.1 (UTF-16) are read too.
+
+",
+    filter_help!()
+);
+const TUI_HELP: &str = concat!(
+    "\
+keys: space pause/follow · f edit the filter (Enter applies, Esc cancels) · t PC time column ·
+c clear · q or Ctrl+C quit. The summary is printed when the TUI closes.
 
 ",
     filter_help!()
@@ -69,6 +78,33 @@ enum Command {
     /// Replay a saved log file with filters
     #[command(after_help = REPLAY_HELP)]
     Replay(ReplayArgs),
+    /// Follow the device interactively (scroll, pause, live filter)
+    #[command(after_help = TUI_HELP)]
+    Tui(TuiArgs),
+}
+
+#[derive(Args)]
+struct TuiArgs {
+    /// logcat-style filter: L is V D I W E, or S/N to silence (default *:V)
+    #[arg(value_name = "TAG:L")]
+    filters: Vec<String>,
+    /// Serial port (default: the native USB port, if unique)
+    #[arg(long)]
+    port: Option<String>,
+    /// Baud rate
+    #[arg(long, default_value_t = 115_200, value_parser = clap::value_parser!(u32).range(1..))]
+    baud: u32,
+    /// Reset the device after opening
+    #[arg(long)]
+    reset: bool,
+    /// Show a saved log instead of the device
+    #[arg(long, value_name = "FILE")]
+    replay: Option<PathBuf>,
+    /// With --replay: hand-edited files
+    #[arg(long)]
+    lenient: bool,
+    #[arg(long, value_name = "FILE", help = SAVE_HELP)]
+    save: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -115,6 +151,7 @@ fn main() -> ExitCode {
         Command::Ports => ports(),
         Command::Stream(args) => stream(args),
         Command::Replay(args) => replay(args),
+        Command::Tui(args) => tui(args),
     };
     done.unwrap_or_else(|error| {
         complain(&format!(
@@ -143,22 +180,8 @@ fn ports() -> io::Result<ExitCode> {
 fn stream(args: StreamArgs) -> io::Result<ExitCode> {
     const NAME: &str = "stream";
     let filter = parse_filter(NAME, &args.filters);
-    let port = match args.port.filter(|port| !port.is_empty()) {
-        Some(port) => port,
-        None => {
-            let ports = list()?;
-            let Some(port) = choose(&ports) else {
-                complain("esp-logcat: cannot choose a port; use --port. Ports found:");
-                for port in &ports {
-                    complain(&format!("  {}", render::port(port)));
-                }
-                if ports.is_empty() {
-                    complain("  none");
-                }
-                return Ok(ExitCode::from(USAGE));
-            };
-            port.device.clone()
-        }
+    let Some(port) = chosen_port(args.port)? else {
+        return Ok(ExitCode::from(USAGE));
     };
     let mut pipeline = Pipeline::live(Some(now));
     if let Some(save) = open_save(NAME, args.save.as_deref(), None) {
@@ -181,6 +204,75 @@ fn stream(args: StreamArgs) -> io::Result<ExitCode> {
     result.map(|()| ExitCode::SUCCESS)
 }
 
+fn tui(args: TuiArgs) -> io::Result<ExitCode> {
+    const NAME: &str = "tui";
+    let filter = parse_filter(NAME, &args.filters);
+    let stop = Stop::default();
+    let (label, pipeline, source) = if let Some(file) = &args.replay {
+        if file.as_os_str() == "-" {
+            // The TUI reads the keyboard from the console: a piped log would compete with it.
+            usage_error(NAME, "tui cannot replay stdin; use: esp-logcat replay -");
+        }
+        let input = open_input(NAME, file);
+        let mut pipeline = Pipeline::file(args.lenient);
+        if let Some(save) = open_save(NAME, args.save.as_deref(), Some(file)) {
+            pipeline.record(Box::new(save), now);
+        }
+        let name = file.display().to_string();
+        let source = Source::File {
+            input: Box::new(input),
+            name: name.clone(),
+        };
+        (format!("replay {name}"), pipeline, source)
+    } else {
+        let Some(port) = chosen_port(args.port)? else {
+            return Ok(ExitCode::from(USAGE));
+        };
+        let mut pipeline = Pipeline::live(Some(now));
+        if let Some(save) = open_save(NAME, args.save.as_deref(), None) {
+            pipeline.record(Box::new(save), now);
+        }
+        let options = Options {
+            port: port.clone(),
+            baud: args.baud,
+            reset: args.reset,
+        };
+        let transport = Transport::start(System, options, stop.clone())?;
+        (port, pipeline, Source::Port(transport))
+    };
+    let ended = esp_logcat::tui::run(label, filter, pipeline, source, stop)?;
+    let summary = Styled(vec![Span {
+        style: render::SUMMARY_STYLE,
+        text: ended.summary,
+    }]);
+    let _ = writeln!(AutoStream::auto(io::stderr()), "{}", summary.ansi());
+    // A read error must not look like a whole replay.
+    Ok(if ended.failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// The `--port`, or the only native USB port. `None`: none could be chosen, and it was said.
+fn chosen_port(port: Option<String>) -> io::Result<Option<String>> {
+    if let Some(port) = port.filter(|port| !port.is_empty()) {
+        return Ok(Some(port));
+    }
+    let ports = list()?;
+    let Some(port) = choose(&ports) else {
+        complain("esp-logcat: cannot choose a port; use --port. Ports found:");
+        for port in &ports {
+            complain(&format!("  {}", render::port(port)));
+        }
+        if ports.is_empty() {
+            complain("  none");
+        }
+        return Ok(None);
+    };
+    Ok(Some(port.device.clone()))
+}
+
 fn replay(args: ReplayArgs) -> io::Result<ExitCode> {
     const NAME: &str = "replay";
     let shown = args.file.display().to_string();
@@ -198,7 +290,7 @@ fn replay(args: ReplayArgs) -> io::Result<ExitCode> {
     let (mut input, name): (Box<dyn Read>, String) = if stdin {
         (Box::new(io::stdin().lock()), "stdin".to_owned())
     } else {
-        (Box::new(open_input(&args.file)), shown)
+        (Box::new(open_input(NAME, &args.file)), shown)
     };
     let source = if stdin {
         None
@@ -279,7 +371,7 @@ fn file_after_filters(args: &ReplayArgs) -> bool {
         && args.filters.iter().any(|spec| Path::new(spec).is_file())
 }
 
-fn open_input(path: &Path) -> File {
+fn open_input(command: &str, path: &Path) -> File {
     let shown = path.display().to_string();
     // Windows says "access denied" for a directory.
     let opened = if path.is_dir() {
@@ -292,7 +384,7 @@ fn open_input(path: &Path) -> File {
         if shown.contains(':') && !path.exists() && is_filter(&shown) {
             message += " (the file comes first: esp-logcat replay FILE [TAG:L ...])";
         }
-        usage_error("replay", &render::escaped(&message))
+        usage_error(command, &render::escaped(&message))
     })
 }
 

@@ -9,3 +9,4 @@ pub mod pipeline;
 pub mod render;
 pub mod source;
 pub mod stream;
+pub mod tui;
