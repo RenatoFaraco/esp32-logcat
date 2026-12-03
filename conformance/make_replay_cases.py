@@ -176,6 +176,20 @@ CASES = [
         summary(raw=2),
     ),
     (
+        "only_the_first_64_bytes_decide_the_encoding",
+        "-",
+        (LOG1 + "\n").encode("utf-16-le") + b"y" * 200 + b"\n",
+        [SOURCE, line(LOG1), line("\u7979" * 100 + "\ufffd")],
+        summary(logs=1, raw=1),
+    ),
+    (
+        "utf16_cut_at_the_end_is_one_character",
+        "-",
+        b"\xff\xfe" + "a\n".encode("utf-16-le") + b"\x00\xd8x",
+        [SOURCE, line("a"), line("\ufffd")],
+        summary(raw=2),
+    ),
+    (
         "a_nul_in_an_ascii_line_is_not_utf16",
         "-",
         b"ab\x00cdefgh\n",

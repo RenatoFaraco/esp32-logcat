@@ -59,10 +59,10 @@ impl Decoder {
         } else {
             Vec::new()
         };
-        if self.high.take().is_some() {
-            push(&mut out, REPLACEMENT);
-        }
-        if self.odd.take().is_some() {
+        // A surrogate and a lone byte at the end are one cut character: one replacement.
+        let high = self.high.take().is_some();
+        let odd = self.odd.take().is_some();
+        if high || odd {
             push(&mut out, REPLACEMENT);
         }
         out
@@ -70,9 +70,10 @@ impl Decoder {
 
     fn sniff(&mut self) -> Vec<u8> {
         let head = core::mem::take(&mut self.head);
-        let (encoding, rest) = detect(&head);
+        // Only the first bytes decide, however many came in the first read.
+        let (encoding, bom) = detect(head.get(..SNIFF_BYTES).unwrap_or(&head));
         self.encoding = Some(encoding);
-        self.decode(rest)
+        self.decode(head.get(bom..).unwrap_or_default())
     }
 
     fn decode(&mut self, data: &[u8]) -> Vec<u8> {
@@ -129,15 +130,15 @@ fn push(out: &mut Vec<u8>, character: char) {
     out.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
 }
 
-/// The encoding, and `head` without its byte order mark.
-fn detect(head: &[u8]) -> (Encoding, &[u8]) {
+/// The encoding, and the length of the byte order mark.
+fn detect(head: &[u8]) -> (Encoding, usize) {
     for (bom, encoding) in [
         (BOM_UTF8, Encoding::Bytes),
         (BOM_UTF16_LE, Encoding::Utf16Le),
         (BOM_UTF16_BE, Encoding::Utf16Be),
     ] {
-        if let Some(rest) = head.strip_prefix(bom) {
-            return (encoding, rest);
+        if head.starts_with(bom) {
+            return (encoding, bom.len());
         }
     }
     // ASCII in UTF-16 has a NUL in every other byte. Device lines never have a NUL, so a half
@@ -151,13 +152,13 @@ fn detect(head: &[u8]) -> (Encoding, &[u8]) {
         let (even, even_total) = nuls(0);
         let (odd, odd_total) = nuls(1);
         if odd * 10 > odd_total * 4 && even * 10 < even_total {
-            return (Encoding::Utf16Le, head);
+            return (Encoding::Utf16Le, 0);
         }
         if even * 10 > even_total * 4 && odd * 10 < odd_total {
-            return (Encoding::Utf16Be, head);
+            return (Encoding::Utf16Be, 0);
         }
     }
-    (Encoding::Bytes, head)
+    (Encoding::Bytes, 0)
 }
 
 #[cfg(test)]
@@ -207,6 +208,8 @@ mod tests {
         let mut data = vec![0xff, 0xfe];
         data.extend(le("a"));
         data.extend([0x00, 0xdc, 0x00, 0xd8]); // a lone low, then a high at the end
+        assert_eq!(decoded(&data, 1), "a\u{fffd}\u{fffd}".as_bytes());
+        data.push(b'x'); // and half a unit after it: the same cut character
         assert_eq!(decoded(&data, 1), "a\u{fffd}\u{fffd}".as_bytes());
     }
 }

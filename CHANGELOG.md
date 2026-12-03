@@ -149,7 +149,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `esp-logcat replay` ignores a session record without its final newline, cut when the
   program stopped while writing it (#99), also with `--lenient`. A `raw` record cut after an
   even number of hex digits came back as a shorter line. A plain-log line over 64 KiB counts
-  one overflow, not two. Both hosts.
+  one overflow, not two. UTF-16 without a byte order mark is recognized by the first 64 bytes
+  only: it was decided by the whole first read, so the result depended on how the file
+  arrived. Both hosts.
 - The notice of a line cut at 1024 bytes comes right before that line (#99). It came
   before the other lines of the same read, so its place depended on how the bytes arrived.
   Python host only; the Rust host already did this.

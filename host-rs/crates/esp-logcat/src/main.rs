@@ -1,6 +1,6 @@
 //! The esp-logcat host tool.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -259,7 +259,10 @@ fn read_file(
             return Ok(false);
         }
     }
-    stream.apply(Pipeline::finish)?;
+    // After Ctrl+C the line in progress is not torn: it was not read to its end.
+    if !stop.is_set() {
+        stream.apply(Pipeline::finish)?;
+    }
     Ok(false)
 }
 
@@ -348,11 +351,9 @@ fn open_save(command: &str, save: Option<&Path>, source: Option<&Path>) -> Optio
     }
 }
 
+/// The same file, by its identity on the disk: a hard link or another spelling of the path too.
 fn same_file(first: &Path, second: &Path) -> bool {
-    matches!(
-        (fs::canonicalize(first), fs::canonicalize(second)),
-        (Ok(first), Ok(second)) if first == second
-    )
+    same_file::is_same_file(first, second).unwrap_or(false)
 }
 
 fn stop_on_ctrl_c(stop: Stop) -> io::Result<()> {
