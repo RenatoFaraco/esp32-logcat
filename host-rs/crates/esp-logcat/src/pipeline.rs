@@ -273,7 +273,14 @@ impl Pipeline {
         for piece in data.split_inclusive(|&byte| byte == b'\n') {
             let cuts = self.splitter.overflows();
             let lines = self.splitter.feed(piece);
-            for _ in cuts..self.splitter.overflows() {
+            // In a file the cap is wider: received() says it (plain log), or the record is
+            // ignored (session).
+            let noticed = if self.file.is_some() {
+                cuts
+            } else {
+                self.splitter.overflows()
+            };
+            for _ in cuts..noticed {
                 self.notice(NoticeKind::Overflow, overflow_text(), None, &mut out);
             }
             for line in lines {
@@ -293,8 +300,11 @@ impl Pipeline {
             None => Vec::new(),
         };
         if let Some(mut tail) = self.splitter.flush() {
-            if self.file.as_ref().is_some_and(|file| file.lenient) {
-                // A file edited by hand often ends without a final newline: not a torn line.
+            let plain = |file: &File| file.lenient && !session::is_session(&file.head);
+            if self.file.as_ref().is_some_and(plain) {
+                // A plain log edited by hand often ends without a final newline: not a torn
+                // line. In a session, a record without it was cut while being written, and is
+                // ignored.
                 tail.push(b'\n');
             }
             self.received(tail, &mut out);

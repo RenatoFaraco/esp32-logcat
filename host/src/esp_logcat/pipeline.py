@@ -200,22 +200,23 @@ def events(
             continue
         if saved_file and len(head) < len(HEADER):
             head += item[: len(HEADER) - len(head)]
-        # A line at a time, so that the notice of a cut comes right before its line and not
-        # before the other lines of the same read (where depends on how the bytes were cut).
-        for piece in _by_line(item) if framer is None else [item]:
+        if framer is not None:
             overflows = splitter.overflows
-            lines = splitter.feed(piece)
+            lines = splitter.feed(item)
             for _ in range(splitter.overflows - overflows):
                 yield from notice(overflow_notice())
             yield from received(lines)
+            continue
+        for raw in splitter.feed(item):
+            # The splitter returns a line without its newline only when it cut it: the notice
+            # comes right before that line, wherever the read ended. In a saved file the cap is
+            # wider and received() says it (plain log) or the record is ignored (session).
+            if not saved_file and not raw.endswith(b"\n"):
+                yield from notice(overflow_notice())
+            yield from received([raw])
     tail = splitter.flush()
-    if lenient and saved_file:
-        # A file edited by hand often ends without a final newline: not a torn line.
+    if lenient and saved_file and head != HEADER:
+        # A plain log edited by hand often ends without a final newline: not a torn line. In
+        # a session, a record without it was cut while being written, and is ignored.
         tail = [raw + b"\n" for raw in tail]
     yield from received(tail)
-
-
-def _by_line(data: bytes) -> list[bytes]:
-    """The pieces of `data` up to each newline, the newline included."""
-    pieces = re.split(rb"(?<=\n)", data)
-    return [piece for piece in pieces if piece]

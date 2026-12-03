@@ -74,6 +74,11 @@ CASES = [
         notice("overflow", OVERFLOW) + raw(b"x" * 1024) + timed(LOG1),
     ),
     (
+        "drop_while_the_rest_of_a_cut_line_is_discarded",
+        ["connect", feed(b"x" * 1030), "drop"],
+        CONNECTED + notice("overflow", OVERFLOW) + raw(b"x" * 1024) + DROPPED,
+    ),
+    (
         "glued_lines_are_saved_as_they_came",
         ["connect", feed((pipeline.STALE + pipeline.LIVE).encode() + b"\r\n")],
         CONNECTED + timed(pipeline.STALE + pipeline.LIVE),

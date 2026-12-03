@@ -257,4 +257,15 @@ host (Rust, ADR-014) precisa ler e escrever igual.
   - numa sessão, uma linha sem `#` e sem a hora no formato acima seguida de espaço não é
     ignorada: segue como linha do dispositivo, com hora desconhecida;
   - hora com a forma certa mas data inválida: é retirada da linha, e a hora fica
-    desconhecida.
+    desconhecida;
+  - um registro pode ter até 64 KiB; um maior é ignorado, sem aviso (nenhum registro válido
+    chega perto: uma linha cortada em 1024 bytes dá 2 KiB de hex).
+- **Log comum no `replay`** (sem o cabeçalho; vale o que o `stream` mostraria):
+  - uma coluna `HH:MM:SS.mmm ` no começo da linha (a do `stream --time`) é retirada: é hora
+    do PC, não dado do dispositivo. Numa sessão, ao contrário, esses bytes são do dispositivo;
+  - linha com mais de 1024 bytes é cortada em 1024 com um aviso `overflow`, uma vez, como o
+    separador ao vivo faria; numa sessão a linha já foi cortada ao gravar e não é cortada de
+    novo;
+  - `--lenient` aceita a última linha sem `\n` final (arquivo editado à mão) e `TAG:` sem o
+    espaço de uma mensagem vazia. Numa sessão ele não completa o último registro: o que não
+    tem `\n` foi cortado ao gravar e é ignorado, como acima.

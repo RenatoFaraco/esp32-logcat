@@ -38,6 +38,7 @@ SUITES = (
     "pipeline",
     "restart",
     "replay",
+    "save",
 )
 
 
