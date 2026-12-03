@@ -57,14 +57,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Rust host: colors, `--time`, `--save` and `esp-logcat replay` (#99). A session saved by one
+  host replays in the other with the same lines, byte for byte, and the same summary, except
+  for the restart notices that only the Rust host sees (#98). Colors follow the Python
+  palette, only on a terminal, and `NO_COLOR` turns them off. `replay` reads plain logs and
+  session files, from a file or from `-` (stdin), with a byte order mark or in UTF-16 (a file
+  saved with `>` in Windows PowerShell 5.1). Two new shared suites, run by both hosts:
+  `replay` (a file to the screen) and `save` (the steps of a stream to the bytes of the file,
+  then the replay of that file to what was shown live).
 - Rust host: restarts of any ESP-IDF firmware (#98), by the ROM's `rst:` line or by the timestamp
   of the ESP-IDF lines going back, also after the port dropped. The notice is
   `restart #N · REASON`, and `--reset` counts as one. The Python host is unchanged.
 - Rust host: `esp-logcat ports` and `esp-logcat stream` (#97), with `TAG:L` filters, `--port`,
   `--baud` and `--reset`. Same lines, notices and summary as the Python host. It reconnects,
   follows a board to another COM number, and opens the CH340K bridge without resetting the board.
-  No colors, `--time` or `--save` yet (#99). Into a pipe it writes UTF-8 (the Python host uses the
-  system's code page). Three new shared suites: `filter`, `screen`, `pipeline`.
+  Into a pipe it writes UTF-8 (the Python host uses the system's code page). Three new shared suites: `filter`, `screen`, `pipeline`.
 - Rust host (ADR-014), first part (#96): the `host-rs/` workspace and `logcat-wire`, the wire
   format without I/O or dependencies (`no_std`). Four new shared suites in `conformance/`
   (`classify`, `stream`, `frame`, `session`), read by the Python host too. CI runs it on Linux

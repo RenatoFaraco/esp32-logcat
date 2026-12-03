@@ -114,6 +114,9 @@ Nunca logar segredos (senha de Wi-Fi, chaves, tokens).
   vivo, continuidade do `seq`, blocos e arquivo de sessão.
   `filter`, `screen` e `pipeline` (#97) também: filtros, linha na tela e o caminho inteiro, com
   o texto dos avisos e do resumo, que é o mesmo nos dois hosts.
+  `replay` e `save` (#99) também: um arquivo até a tela, e o que o `--save` grava (cada host
+  ainda reproduz o que gravou e confere que mostra o mesmo que ao vivo). Com os dois iguais
+  nos dois hosts, uma sessão gravada por um é lida igual pelo outro.
   Exceção: `restart` (#98) só o host em Rust roda, porque o Python está congelado e o reinício
   nasceu no Rust (ADR-014 §3). O pytest confere só o gerador e a contagem.
 - Sanitizers rodam no CI (Linux); o MinGW do Windows não tem o runtime. Teste que existe para
