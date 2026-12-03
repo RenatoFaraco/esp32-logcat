@@ -12,6 +12,7 @@ extern crate alloc;
 
 pub mod continuity;
 pub mod crc;
+pub mod encoding;
 pub mod fifo;
 pub mod frame;
 pub mod line;

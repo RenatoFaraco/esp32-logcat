@@ -153,6 +153,11 @@ pub enum Line {
 ///
 /// The same checks as the firmware's parser, in the same order: the order decides the reason.
 pub fn parse_log(data: &[u8]) -> Result<LogLine, InvalidReason> {
+    parse_log_with(data, false)
+}
+
+/// `lenient` accepts `TAG:` right before the newline, as an empty message: files edited by hand.
+fn parse_log_with(data: &[u8], lenient: bool) -> Result<LogLine, InvalidReason> {
     if data.len() <= MAX_LINE + 1 && data.ends_with(&[TORN_MARK, b'\n']) {
         return Err(InvalidReason::Torn);
     }
@@ -163,7 +168,8 @@ pub fn parse_log(data: &[u8]) -> Result<LogLine, InvalidReason> {
     if !body.iter().all(|byte| matches!(byte, 0x20..=0x7E)) {
         return Err(InvalidReason::Garbage);
     }
-    if data.len() < MIN_LINE {
+    let lenient_empty = lenient && body.ends_with(b":");
+    if data.len() < MIN_LINE - usize::from(lenient_empty) {
         return Err(InvalidReason::BadHeader);
     }
     let (header, rest) = body
@@ -182,7 +188,11 @@ pub fn parse_log(data: &[u8]) -> Result<LogLine, InvalidReason> {
     if tag.is_empty() || tag.len() > MAX_TAG || tag.contains(&b' ') {
         return Err(InvalidReason::BadHeader);
     }
-    let message = after.strip_prefix(b": ").ok_or(InvalidReason::BadHeader)?;
+    let message = match after.strip_prefix(b": ") {
+        Some(message) => message,
+        None if lenient && after == b":" => &[],
+        None => return Err(InvalidReason::BadHeader),
+    };
     if message.len() > MAX_MESSAGE {
         return Err(InvalidReason::Overlong);
     }
@@ -203,6 +213,13 @@ pub fn parse_log(data: &[u8]) -> Result<LogLine, InvalidReason> {
 /// unterminated tail lacks. Unknown input is raw text, never an error.
 #[must_use]
 pub fn classify(data: &[u8]) -> Line {
+    classify_with(data, false)
+}
+
+/// [`classify`], and `lenient` takes `TAG:` right before the newline as an empty message
+/// (`replay --lenient`, for files edited by hand).
+#[must_use]
+pub fn classify_with(data: &[u8], lenient: bool) -> Line {
     let (body, complete) = match data.strip_suffix(b"\n") {
         Some(body) => (body, true),
         None => (data, false),
@@ -216,7 +233,7 @@ pub fn classify(data: &[u8]) -> Line {
         return Line::Reply(reply);
     }
     if looks_like_log(data) {
-        return match parse_log(data) {
+        return match parse_log_with(data, lenient) {
             Ok(line) => Line::Log(line),
             Err(reason) => Line::Invalid {
                 reason,

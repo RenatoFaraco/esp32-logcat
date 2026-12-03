@@ -28,6 +28,42 @@ pub struct Timestamp {
 }
 
 impl Timestamp {
+    /// `0001-01-01T00:00:00.000`, the first time there is.
+    pub const MIN: Self = Self {
+        year: 1,
+        month: 1,
+        day: 1,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        millisecond: 0,
+    };
+
+    /// A time from its parts. `None` for a date or a time that does not exist.
+    #[must_use]
+    pub fn new(date: (u16, u8, u8), time: (u8, u8, u8), millisecond: u16) -> Option<Self> {
+        let ((year, month, day), (hour, minute, second)) = (date, time);
+        let moment = Self {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            millisecond,
+        };
+        (millisecond < 1000 && moment.exists()).then_some(moment)
+    }
+
+    /// `HH:MM:SS.mmm`, the PC time column of `--time`.
+    #[must_use]
+    pub fn time_of_day(&self) -> String {
+        format!(
+            "{:02}:{:02}:{:02}.{:03}",
+            self.hour, self.minute, self.second, self.millisecond
+        )
+    }
+
     /// Parses `AAAA-MM-DDTHH:MM:SS.mmm`. `None` for another shape, or a date that does not exist.
     #[must_use]
     pub fn parse(data: &[u8]) -> Option<Self> {

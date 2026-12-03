@@ -11,8 +11,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+anstream = "1"
+anstyle = "1"
 clap = { version = "4", features = ["derive"] }
 ctrlc = "3.5"
+jiff = "0.2"
 unicode-general-category = "1"
 logcat-serial = { path = "../logcat-serial" }
 logcat-wire = { path = "../logcat-wire" }
