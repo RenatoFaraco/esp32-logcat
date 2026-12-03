@@ -3,6 +3,9 @@
 
 use std::process::{Command, Output, Stdio};
 
+/// A file that exists: the tests run in the crate's directory.
+const SOME_FILE: &str = "Cargo.toml";
+
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_esp-logcat"))
         .args(args)
@@ -31,7 +34,18 @@ fn tui_says_which_file_it_cannot_read() {
 }
 
 #[test]
-fn tui_rejects_a_bad_filter() {
-    let output = run(&["tui", "--replay", "x.log", "APP:Z"]);
+fn tui_rejects_a_bad_filter_first() {
+    let output = run(&["tui", "--replay", SOME_FILE, "APP:Z"]);
     assert_eq!(output.status.code(), Some(2));
+    assert!(!stderr(&output).contains("cannot read"));
+    assert!(!stderr(&output).contains("not a terminal"));
+}
+
+#[test]
+fn tui_needs_a_terminal() {
+    // The output of this test is a pipe.
+    let output = run(&["tui", "--replay", SOME_FILE]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("the output is not a terminal"));
+    assert!(output.stdout.is_empty(), "nothing drawn into the pipe");
 }

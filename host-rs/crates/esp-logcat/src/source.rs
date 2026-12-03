@@ -85,3 +85,49 @@ pub fn read_file(
     }
     Ok(false)
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    /// The names of the steps `read_file` takes, with `answer` after each.
+    fn steps(data: &[u8], stop: &Stop, answer: Flow) -> (Vec<String>, bool) {
+        let mut seen = Vec::new();
+        let failed = read_file(
+            &mut io::Cursor::new(data.to_vec()),
+            "f",
+            "s".to_owned(),
+            stop,
+            |step| {
+                seen.push(format!("{step:?}").split('(').next().unwrap().to_owned());
+                Ok(answer)
+            },
+        )
+        .unwrap();
+        (seen, failed)
+    }
+
+    #[test]
+    fn a_file_is_its_source_its_bytes_and_its_end() {
+        let (seen, failed) = steps(b"a\n", &Stop::default(), Flow::Continue);
+        assert_eq!(seen, ["Source", "Bytes", "End"]);
+        assert!(!failed);
+    }
+
+    #[test]
+    fn after_a_stop_the_end_is_not_told() {
+        let stop = Stop::default();
+        stop.set();
+        let (seen, _) = steps(b"a", &stop, Flow::Continue);
+        assert_eq!(seen, ["Source"]);
+    }
+
+    #[test]
+    fn nobody_reading_stops_the_reading() {
+        let (seen, failed) = steps(b"a\n", &Stop::default(), Flow::Closed);
+        assert_eq!(seen, ["Source"]);
+        assert!(!failed);
+    }
+}

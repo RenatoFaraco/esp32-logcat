@@ -214,6 +214,15 @@ fn tui(args: TuiArgs) -> io::Result<ExitCode> {
             usage_error(NAME, "tui cannot replay stdin; use: esp-logcat replay -");
         }
         let input = open_input(NAME, file);
+        if !input.metadata().is_ok_and(|metadata| metadata.is_file()) {
+            // A pipe or a device could block a read forever, and leaving waits for the reader.
+            let shown = render::escaped(&file.display().to_string());
+            usage_error(
+                NAME,
+                &format!("{shown} is not a regular file; use: esp-logcat replay {shown}"),
+            );
+        }
+        need_terminal(NAME);
         let mut pipeline = Pipeline::file(args.lenient);
         if let Some(save) = open_save(NAME, args.save.as_deref(), Some(file)) {
             pipeline.record(Box::new(save), now);
@@ -225,6 +234,7 @@ fn tui(args: TuiArgs) -> io::Result<ExitCode> {
         };
         (format!("replay {name}"), pipeline, source)
     } else {
+        need_terminal(NAME);
         let Some(port) = chosen_port(args.port)? else {
             return Ok(ExitCode::from(USAGE));
         };
@@ -252,6 +262,18 @@ fn tui(args: TuiArgs) -> io::Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// The TUI draws on a terminal: into a pipe or a file it would write escape codes, and a half
+/// set-up terminal could stay in raw mode.
+fn need_terminal(command: &str) {
+    if !io::stdout().is_terminal() {
+        usage_error(
+            command,
+            "the output is not a terminal; for a pipe or a file use: esp-logcat stream \
+             (or replay)",
+        );
+    }
 }
 
 /// The `--port`, or the only native USB port. `None`: none could be chosen, and it was said.

@@ -7,7 +7,7 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Position};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Padding, Paragraph};
 
 use crate::pipeline::Event;
 use crate::render::{self, Styled};
@@ -46,7 +46,11 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut State, now: Instant) {
     );
 
     state.set_page(usize::from(log.height));
-    frame.render_widget(log_lines(state, usize::from(log.height)), log);
+    let lines = log_lines(state, usize::from(log.height));
+    let widest = lines.iter().map(Line::width).max().unwrap_or(0);
+    state.set_overflow(widest.saturating_sub(usize::from(log.width)));
+    let column = u16::try_from(state.column()).unwrap_or(u16::MAX);
+    frame.render_widget(Paragraph::new(lines).scroll((0, column)), log);
 
     if let Some(error) = error {
         frame.render_widget(
@@ -67,7 +71,9 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut State, now: Instant) {
         ]),
     ];
     frame.render_widget(
-        Paragraph::new(lines).style(Style::new().bg(Color::DarkGray)),
+        Paragraph::new(lines)
+            .block(Block::new().padding(Padding::horizontal(1)))
+            .style(Style::new().bg(Color::DarkGray)),
         status,
     );
 
@@ -75,7 +81,8 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut State, now: Instant) {
         let text = render::escaped(&typed.text());
         frame.render_widget(Paragraph::new(format!("{PROMPT}{text}")), filter_box);
         let before: String = typed.text().chars().take(typed.cursor()).collect();
-        let column = PROMPT.chars().count() + render::escaped(&before).chars().count();
+        // Columns on the screen, not characters: a CJK character takes two.
+        let column = Line::from(format!("{PROMPT}{}", render::escaped(&before))).width();
         let x = filter_box
             .x
             .saturating_add(u16::try_from(column).unwrap_or(u16::MAX));
@@ -94,7 +101,7 @@ pub fn draw(frame: &mut Frame<'_>, state: &mut State, now: Instant) {
 }
 
 /// The lines at the bottom of the history, `from_bottom` lines up.
-fn log_lines(state: &State, height: usize) -> Paragraph<'static> {
+fn log_lines(state: &State, height: usize) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = state
         .visible()
         .rev()
@@ -103,8 +110,7 @@ fn log_lines(state: &State, height: usize) -> Paragraph<'static> {
         .map(|event| line(state, event))
         .collect();
     lines.reverse();
-    let column = u16::try_from(state.column()).unwrap_or(u16::MAX);
-    Paragraph::new(lines).scroll((0, column))
+    lines
 }
 
 fn line(state: &State, event: &Event) -> Line<'static> {
@@ -195,9 +201,9 @@ mod tests {
         assert_eq!(shown[2], "0000:000001 0000000010 I APP: hello");
         assert_eq!(
             shown[5],
-            "1 lines · lost 0 · missed 0 · restarts 0 · invalid 0 · hidden 0 · 0/s"
+            " 1 lines · lost 0 · missed 0 · restarts 0 · invalid 0 · hidden 0 · 0/s"
         );
-        assert_eq!(shown[6], "filter: *:V   FOLLOWING");
+        assert_eq!(shown[6], " filter: *:V   FOLLOWING");
         assert_eq!(
             shown[7],
             " space  pause/follow   f  filter   t  time   c  clear   q  quit"
@@ -217,6 +223,7 @@ mod tests {
         assert!(shown[0].contains("COM6\\x1b[31m"));
         assert_eq!(shown[1], "I (1) T: a\\x07b");
         assert_eq!(shown[6], "filter: *:V\\x1b");
+        assert!(shown[5].starts_with(" filter: *:V   FOLLOWING"));
     }
 
     #[test]
@@ -237,6 +244,37 @@ mod tests {
         assert_eq!(rows(&mut state, 10, 6)[1], "0123456789");
         key(&mut state, KeyCode::Right);
         assert_eq!(rows(&mut state, 10, 6)[1], "456789abcd");
+        for _ in 0..10 {
+            key(&mut state, KeyCode::Right);
+            rows(&mut state, 10, 6);
+        }
+        assert_eq!(rows(&mut state, 10, 6)[1], "abcdefghij"); // no further than the end
+        key(&mut state, KeyCode::Left);
+        assert_eq!(rows(&mut state, 10, 6)[1], "6789abcdef");
+    }
+
+    #[test]
+    fn the_cursor_counts_columns_not_characters() {
+        let mut state = State::new("COM6".to_owned(), Filter::default());
+        key(&mut state, KeyCode::Char('f'));
+        key(&mut state, KeyCode::Char('\u{4e2d}')); // a CJK character: two columns
+        let mut terminal = Terminal::new(TestBackend::new(40, 8)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &mut state, Instant::now()))
+            .unwrap();
+        let cursor = terminal.get_cursor_position().unwrap();
+        assert_eq!(cursor.x, 8 + 3 + 2); // "filter: " + "*:V" + the character
+    }
+
+    #[test]
+    fn a_tiny_or_paused_screen_still_draws() {
+        let mut state = State::new("COM6".to_owned(), Filter::default());
+        feed(&mut state, &[b"\xe4\xb8\xad\xe6\x96\x87 wide\n"]);
+        key(&mut state, KeyCode::Char(' '));
+        assert!(rows(&mut state, 60, 6)[4].contains("PAUSED"));
+        for (width, height) in [(1, 1), (3, 3), (0, 0), (60, 4)] {
+            rows(&mut state, width, height);
+        }
     }
 
     #[test]

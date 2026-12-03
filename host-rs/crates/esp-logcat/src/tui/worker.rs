@@ -16,6 +16,8 @@ use crate::tui::state::{Item, Status};
 
 /// How often a stop is looked for while the port is quiet.
 const TICK: Duration = Duration::from_millis(100);
+/// The name of the worker thread.
+pub const NAME: &str = "tui-reader";
 
 /// Where the bytes come from.
 pub enum Source {
@@ -44,7 +46,7 @@ pub fn spawn(
     out: SyncSender<Item>,
 ) -> io::Result<JoinHandle<Done>> {
     thread::Builder::new()
-        .name("tui-reader".to_owned())
+        .name(NAME.to_owned())
         .spawn(move || run(pipeline, source, &stop, &out))
 }
 
@@ -186,5 +188,39 @@ mod tests {
         drop(items);
         worker.join().unwrap();
         assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    /// What `--save` wrote, shared with the test.
+    #[derive(Clone, Default)]
+    struct Saved(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl io::Write for Saved {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn save_records_the_session_while_showing() {
+        let saved = Saved::default();
+        let mut pipeline = Pipeline::file(false);
+        pipeline.record(Box::new(saved.clone()), || {
+            logcat_wire::session::Timestamp::MIN
+        });
+        let (out, items) = sync_channel(100);
+        let line = b"0000:000001 0000000010 I APP: a\n";
+        let worker = spawn(pipeline, file(line), Stop::default(), out).unwrap();
+        worker.join().unwrap();
+        assert_eq!(items.try_iter().count(), 3);
+        let file = saved.0.lock().unwrap().clone();
+        assert!(file.starts_with(b"# esp-logcat session v1\n"));
+        assert!(file.ends_with(
+            b"# - raw 303030303a30303030303120303030303030303031302049204150503a20610a\n"
+        ));
     }
 }

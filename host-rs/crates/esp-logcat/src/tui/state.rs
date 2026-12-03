@@ -60,10 +60,13 @@ impl Status {
 /// From the worker to the UI.
 #[derive(Debug)]
 pub enum Item {
-    /// An event, with the counters after it.
+    /// An event, with the counters after the read it came in (a whole read of the port or
+    /// of the file: they can be a few lines ahead of the screen).
     Event(Event, Status),
     /// The input ended (the file, or the port after a stop).
     End,
+    /// The worker went away without saying so (a bug of its own): said, and the end.
+    Lost(String),
 }
 
 /// What the UI loop does after a key.
@@ -218,6 +221,11 @@ impl State {
                         self.port = "ended";
                     }
                 }
+                Item::Lost(text) => {
+                    self.finished = true;
+                    self.port = "disconnected";
+                    batch.push(Event::Notice(NoticeKind::Disconnected, text));
+                }
                 Item::Event(event, status) => {
                     self.status = status;
                     if let Event::Notice(kind, _) = &event {
@@ -296,7 +304,10 @@ impl State {
             return Action::Continue;
         }
         // In raw mode Ctrl+C is a key, not a signal: coming from `stream`, it means "stop".
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
+        // AltGr comes as Ctrl+Alt on Windows: those are characters (`/`, `?`, `@`, `[`...).
+        let control = key.modifiers.contains(KeyModifiers::CONTROL)
+            && !key.modifiers.contains(KeyModifiers::ALT);
+        if control {
             return if key.code == KeyCode::Char('c') {
                 Action::Quit
             } else {
@@ -395,7 +406,8 @@ impl State {
 
     /// `from_bottom` with the first line at the top of the screen.
     fn top(&self) -> usize {
-        self.visible().count().saturating_sub(self.page)
+        // `hidden` counts the hidden events of the history: no need to walk it.
+        (self.history.len() - self.hidden).saturating_sub(self.page)
     }
 
     // ---------------------------------------------------------------- what the view reads
@@ -404,6 +416,11 @@ impl State {
     pub fn set_page(&mut self, lines: usize) {
         self.page = lines.max(1);
         self.from_bottom = self.from_bottom.min(self.top());
+    }
+
+    /// The widest line on the screen is `columns` wider than the log: ← and → stay inside.
+    pub fn set_overflow(&mut self, columns: usize) {
+        self.column = self.column.min(columns);
     }
 
     /// The history the filter lets through, oldest first.
@@ -804,6 +821,55 @@ mod tests {
         let shown = screen(&state);
         assert_eq!(shown.len(), HISTORY);
         assert!(shown[0].starts_with("0000:000006 "));
+    }
+
+    #[test]
+    fn altgr_characters_go_into_the_filter() {
+        let mut state = tui("");
+        press(&mut state, "f");
+        let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        state.key(KeyEvent::new(KeyCode::Char('/'), altgr), Instant::now());
+        assert_eq!(state.editing().unwrap().text(), "*:V/");
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(state.key(ctrl_c, Instant::now()), Action::Quit);
+    }
+
+    #[test]
+    fn while_paused_only_the_last_events_are_kept() {
+        let mut state = tui("");
+        press(&mut state, " ");
+        let lines: Vec<Event> = (1..=10_005).map(|seq| log(seq, 'I', "x")).collect();
+        state.drain(items(lines), Instant::now());
+        assert!(screen(&state).is_empty());
+        press(&mut state, " ");
+        let shown = screen(&state);
+        assert_eq!(shown.len(), HISTORY);
+        assert!(shown[0].starts_with("0000:000006 "));
+    }
+
+    #[test]
+    fn hidden_lines_do_not_move_the_screen() {
+        let mut state = tui("*:W");
+        state.set_page(2);
+        let warnings: Vec<Event> = (1..=5).map(|seq| log(seq, 'W', "x")).collect();
+        state.drain(items(warnings), Instant::now());
+        special(&mut state, KeyCode::Up);
+        state.drain(items(vec![log(6, 'I', "hidden")]), Instant::now());
+        assert_eq!(state.from_bottom(), 1);
+        state.drain(items(vec![log(7, 'W', "shown")]), Instant::now());
+        assert_eq!(state.from_bottom(), 0);
+    }
+
+    #[test]
+    fn a_reader_that_went_away_is_said_and_ends() {
+        let mut state = tui("");
+        state.drain(
+            vec![Item::Lost("reader stopped: gone".to_owned())],
+            Instant::now(),
+        );
+        assert_eq!(state.mode(), Mode::Ended);
+        assert_eq!(state.title(), "COM6 · disconnected");
+        assert_eq!(screen(&state), ["-- reader stopped: gone --"]);
     }
 
     #[test]
