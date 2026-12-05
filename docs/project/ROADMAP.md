@@ -151,7 +151,8 @@ ADR-005): muda o build, e entra uma API C na fronteira do componente.
       regressão do timestamp (#98)
 - [x] Cores, `--time`, `--save` e `replay`, com sessões trocadas entre os dois hosts (#99)
 - [x] `tui` com `ratatui`: mesmas teclas e linha de status da TUI Textual (#100)
-- [ ] `shell` e `dump` (CRC do bloco)
+- [x] `shell` e `dump` (CRC do bloco): o shell igual ao da #30, com casos compartilhados das
+      respostas (`exchange_cases.tsv`); o `dump` grava só os arquivos com CRC conferido (#101)
 - [ ] Host Rust oficial: Python aposentado, `host-rs/` → `host/`, binários nos releases
 - **Pronto quando:** critérios do [PRD do host em Rust](../context/prd/rust-host.md) §6 →
   **release `v0.5.0`**.
