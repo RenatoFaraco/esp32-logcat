@@ -13,4 +13,4 @@ mod transport;
 
 pub use device::System;
 pub use ports::{PortInfo, choose, list};
-pub use transport::{Bus, Ended, Event, Link, Options, Stop, Transport, Waiting};
+pub use transport::{Bus, Ended, Event, Link, Options, Stop, Transport, Waiting, Writer};

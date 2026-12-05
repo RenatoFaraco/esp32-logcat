@@ -184,6 +184,10 @@ impl Link for Script {
         Ok(2)
     }
 
+    fn write(&mut self, _: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+
     fn set_dtr(&mut self, _: bool) -> io::Result<()> {
         Ok(())
     }

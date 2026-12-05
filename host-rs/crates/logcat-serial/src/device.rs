@@ -1,6 +1,6 @@
 //! The real ports, through the `serialport` crate.
 
-use std::io::{self, ErrorKind, Read as _};
+use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::time::Duration;
 
 use serialport::{ClearBuffer, SerialPort};
@@ -60,6 +60,11 @@ impl Link for Device {
             Err(error) if error.kind() == ErrorKind::Interrupted => Ok(0),
             Err(error) => Err(error),
         }
+    }
+
+    fn write(&mut self, data: &[u8]) -> io::Result<()> {
+        self.0.write_all(data)?;
+        self.0.flush()
     }
 
     fn set_dtr(&mut self, on: bool) -> io::Result<()> {
