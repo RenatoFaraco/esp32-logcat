@@ -1,7 +1,7 @@
 # ADR-014: Host em Rust, antecipado para o M5.5
-- Status: aceita
+- Status: aceita; feita na v0.5.0 (#102)
 - Data: 2026-11-26
-- Substitui: ADR-010 (host em Go na v2.x). Quando o host Rust virar o oficial, substitui também o ADR-008 na parte do Textual
+- Substitui: ADR-010 (host em Go na v2.x) e, desde a v0.5.0, o ADR-008 na parte do Textual
 - Requisitos: [PRD do host em Rust](../prd/rust-host.md)
 
 ## Contexto

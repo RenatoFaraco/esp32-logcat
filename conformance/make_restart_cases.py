@@ -2,9 +2,9 @@
 
 Usage (repository root): python conformance/make_restart_cases.py
 
-Only the Rust host runs these: the Python one is frozen (ADR-014) and sees a restart only in
-lines of ours. The columns and the steps are those of make_pipeline_cases.py. The expectations
-are written by hand.
+The Rust host runs these (#98); the Python host, up to v0.4.0, saw a restart only in lines of
+ours and never ran them. The columns and the steps are those of make_pipeline_cases.py. The
+expectations are written by hand.
 
 A restart is told once, by whatever shows it first:
 - the ROM's `rst:0x.. (REASON),boot:0x..` line, with the reason;

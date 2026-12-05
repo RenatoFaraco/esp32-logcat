@@ -222,41 +222,53 @@ tipos; linha de protocolo malformada, ou que não casa com nenhum tipo, é exibi
 
 ## 7. Ferramenta host (`host/`)
 
+Em Rust desde a v0.5.0 (ADR-014); até a v0.4.0 era um pacote Python com as mesmas camadas
+(ADR-008). Um workspace Cargo com três crates, de baixo para cima:
+
 ```
-transport (bytes) → parser (Line) → stats/filters → render (rich Text) → { cli stream | tui | shell }
-                  ↘ framing (blocos de dump) → console (pedidos e respostas) ↗
+logcat-serial (bytes, avisos) → pipeline (Event) → filter → render (Styled) → { stream | tui | shell | dump }
+                                  ↑ logcat-wire: linhas, blocos, sessão, continuidade
+                                  ↘ console (pedidos e respostas) ↗
 ```
 
 ```
-src/esp_logcat/
-  cli.py          argparse: stream | replay | dump | shell | tui
-  transport.py    SerialTransport (pyserial, lê num gerador e escreve de outra thread) |
-                  FileTransport (replay)
-  framing.py      Framer: como o LineSplitter, mas lê um bloco #BEGIN pela contagem de bytes
-                  e confere o CRC do #END (wire-format §3)
-  console.py      ids dos pedidos, respostas casadas por id, timeout, reinício como sucesso
-                  de reboot/crash, linhas fora de contexto; JSON da resposta (ADR-012 §6)
-  parser.py       bytes → LogLine | InvalidLine | IdfLine | CommandReply | DumpBegin/End | RawLine
-  stats.py        lacunas e reordenação de seq, uptime que regride, mudança de boot
-  filters.py      sintaxe estilo logcat: "*:W" "PRESSURE:D"
-  render.py       Line → rich.text.Text: cores por nível, timestamp do PC ao lado do uptime
-  session.py      sessão salva (--save): cada linha com a data/hora do PC, avisos do
-                  transporte; o replay a lê de volta e mostra o mesmo
-  shell.py        frontend do console: um comando só, prompt (prompt_toolkit) ou pipe
-  tui/            frontend interativo (Textual): log, filtro, contadores, estado da porta
+crates/logcat-wire/     o formato do fio, sem I/O, no_std + alloc, sem dependências (ADR-014 §7)
+  line.rs               uma linha: o formato estrito do log, e o que não é log (IDF, raw, inválida)
+  splitter.rs           bytes → linhas, com o limite de 1024 bytes
+  frame.rs              Framer: linhas e blocos #BEGIN…#END lidos pela contagem de bytes (§3)
+  reply.rs, request.rs  linhas do console (§2), nos dois sentidos
+  crc.rs                CRC-32 dos blocos
+  continuity.rs         lacunas e reordenação de seq, reinícios (rst: e timestamp), uptime que volta
+  session.rs, encoding.rs  arquivo de sessão (§4) e BOM/UTF-16 dos arquivos lidos
+crates/logcat-serial/   portas: descoberta, abertura sem reset (DTR/RTS), reconexão por número de
+                        série ou posição no USB; uma thread lê, e as escritas do console entram
+                        entre uma leitura e outra
+crates/esp-logcat/      a CLI (clap): ports | stream | replay | tui | shell | dump
+  pipeline.rs           bytes → Event: separa, classifica, segue o seq, conta; no console, troca
+                        o splitter pelo Framer
+  source.rs             de onde vêm os bytes: transporte serial ou arquivo
+  filter.rs             sintaxe estilo logcat: "*:W" "PRESSURE:D"
+  render.rs             Event → Styled: cores por nível, hora do PC, escapes do texto da placa
+  stream.rs             stream e replay: as linhas da placa no stdout, avisos e resumo no stderr
+  console.rs            ids dos pedidos, respostas casadas por id, timeout, reinício como
+                        sucesso de reboot/crash, blocos; JSON da resposta (ADR-012 §6). Sem I/O
+                        e sem relógio próprio
+  shell.rs              frontend do console: um comando só, prompt (rustyline) ou pipe
+  dump.rs               os blocos com CRC certo em arquivos de uma pasta nova
+  tui/                  frontend interativo (ratatui): worker com o backend, estado, desenho
 ```
 
-Camadas (ADR-008): só `render` e os frontends (`cli`, `shell`) importam `rich`, só `tui/`
-importa `textual` e só `shell` importa `prompt_toolkit`; o resto é Python puro, testado sem
-terminal. `stream` e `replay` continuam texto em stdout (pipe,
-`> arquivo`); o TUI é um consumidor a mais do mesmo backend. O texto da placa é dado, nunca
-markup: o renderer monta `Text` com estilos explícitos e troca caracteres de controle e de
-formatação por escapes ASCII (`\x1b`, `\u202E`). O texto do `Text` é a linha original sem o
-`\n`; quem imprime usa `soft_wrap=True` para o `Console` não quebrar a linha em 80 colunas
-fora do terminal.
+Camadas (ADR-008, mantidas no ADR-014): `logcat-wire` não sabe de porta nem de arquivo, e é o
+que o firmware em Rust do ADR-011 vai poder usar. Só os frontends (`main.rs`, `shell`, `tui/`)
+falam com o terminal; o resto é testado sem placa e sem TTY, com os casos compartilhados de
+`conformance/`. `stream` e `replay` continuam texto em stdout (pipe, `> arquivo`); o TUI é um
+consumidor a mais do mesmo backend. O texto da placa é dado, nunca sequência de controle: o
+renderer troca caracteres de controle e de formatação por escapes ASCII (`\x1b`, `‮`).
+Entrada da placa nunca causa pânico: `unwrap`, `expect` e índice direto só em testes (clippy).
 
-Dependências: `pyserial`, `rich`, `textual` (TUI), `prompt_toolkit` (prompt do shell). Parser, filtros e
-estatísticas são funções puras → fáceis de testar.
+Dependências: `serialport`, `clap`, `anstream`/`anstyle` (cores), `ratatui`/`crossterm` (TUI),
+`rustyline` (prompt do shell), `ctrlc`, `jiff` (hora local). Um binário por SO, sem runtime:
+no Windows o runtime de C vai dentro do `.exe`.
 
 ## 8. Orçamento de memória (estimativa inicial, validar no M2)
 
@@ -293,4 +305,4 @@ Propostas para depois da v1 (ROADMAP, "Depois da v1"):
 Aceitas para o M5.5 (antes da v1.0):
 
 - ADR-013: Build do firmware em ESP-IDF puro (`idf.py`), sem PlatformIO
-- ADR-014: Host em Rust (substituirá o ADR-008 na parte do Textual)
+- ADR-014: Host em Rust (substitui o ADR-008 na parte do Textual; feito na v0.5.0)

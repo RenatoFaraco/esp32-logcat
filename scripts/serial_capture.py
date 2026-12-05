@@ -1,7 +1,7 @@
 """Reset the ESP32-C3 and capture its boot output on both USB ports at once.
 
-Usage (from the repository root, with the host venv):
-    host/.venv/Scripts/python scripts/serial_capture.py <uart_port> <usb_jtag_port> <seconds> <prefix>
+Usage (from the repository root; needs pyserial: pip install pyserial):
+    python scripts/serial_capture.py <uart_port> <usb_jtag_port> <seconds> <prefix>
 
 Writes <prefix>_<port>.log for each port. The reset goes through the native USB-Serial-JTAG,
 which restarts the CPU without dropping the USB link, so both ports stay open during the boot.

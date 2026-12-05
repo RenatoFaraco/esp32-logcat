@@ -15,7 +15,7 @@ Regra para um documento novo: se ele responde "como faço?", vai em `project/`. 
 | Documento | Para quê |
 |-----------|----------|
 | [MANUAL.md](project/MANUAL.md) / [MANUAL.en.md](project/MANUAL.en.md) | Manual de uso (pt-BR e inglês): do zero ao logcat rodando, leitura da saída, problemas comuns |
-| [CONVENTIONS.md](project/CONVENTIONS.md) | Idioma, branches, commits, estilo de C++ e Python, modelo de ADR |
+| [CONVENTIONS.md](project/CONVENTIONS.md) | Idioma, branches, commits, estilo de C++ e Rust, modelo de ADR |
 | [ROADMAP.md](project/ROADMAP.md) | Marcos M0…M7 (e o M5.5), o que falta em cada um e o que vem depois da v1 |
 | `manual/sessions/`, `manual/img/` | Sessões gravadas na placa e as imagens do manual geradas a partir delas (`scripts/manual_screenshots.py`) |
 | `img/` | Capa do README (`scripts/readme_cover.py`) |

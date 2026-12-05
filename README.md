@@ -18,27 +18,19 @@ output from the board:
 - **English:** [docs/project/MANUAL.en.md](docs/project/MANUAL.en.md)
 - **Português (pt-BR):** [docs/project/MANUAL.md](docs/project/MANUAL.md)
 
-Quick start, with the firmware flashed and the board's native USB-C port plugged in:
+`esp-logcat` is a single program for Windows, Linux and macOS: download it from the
+[latest release](https://github.com/RenatoFaraco/esp32-logcat/releases/latest), no Python
+needed. Quick start, with the firmware flashed and the board's native USB-C port plugged in:
 
 ```powershell
-# PowerShell
-cd C:\dev\esp32-logcat
-host\.venv\Scripts\Activate.ps1
-esp-logcat ports
-esp-logcat stream --reset
-```
-
-```bat
-:: Command Prompt (cmd)
-cd /d C:\dev\esp32-logcat
-host\.venv\Scripts\activate.bat
 esp-logcat ports
 esp-logcat stream --reset
 ```
 
 `Ctrl+C` stops the stream and prints a summary. `esp-logcat tui` is the interactive view
-(scroll, pause, live filter). First time on a machine (creating
-`host\.venv`, flashing): see section 1 of the manual.
+(scroll, pause, live filter), `esp-logcat shell` talks to the board and `esp-logcat dump` saves
+the log kept in its flash. First time on a machine (installing, flashing): see section 1 of the
+manual.
 
 ## What it is
 
@@ -54,7 +46,7 @@ esp32-logcat is a reusable logging component plus a PC tool that:
 - records boot count, reset reason and firmware version on every boot;
 - keeps a "last words" buffer in RTC memory to recover what happened right before a panic or
   watchdog reset;
-- ships `esp-logcat`, a Python CLI to stream, filter (`"*:W" "PRESSURE:D"`), dump and replay logs.
+- ships `esp-logcat`, a CLI in Rust to stream, filter (`"*:W" "PRESSURE:D"`), dump and replay logs.
 
 Log line format:
 
@@ -67,14 +59,15 @@ Log line format:
 
 - ESP32-C3 (RISC-V), plain ESP-IDF 6.1.1 (`idf.py`), C++17.
 - Platform-independent core (`firmware/components/esp32_logcat/core`) unit-tested on the host (CMake + Unity + ctest).
-- Host tool: Python 3.12.
+- Host tool: Rust (one binary per OS, no runtime to install).
 
 ## Repository layout
 
 ```
 firmware/   ESP-IDF component (core + adapters), demo app (examples/demo), core tests (test/host)
-host/       esp-logcat Python CLI (fixes only)
-host-rs/    the Rust host that replaces it (ADR-014): ports, stream, replay, tui, shell and dump work
+host/       esp-logcat, the PC tool in Rust (ADR-014): logcat-wire (the wire format, no I/O),
+            logcat-serial (ports, reconnection), esp-logcat (the CLI)
+conformance/ the wire format's shared cases, read by the core tests and by the host
 docs/       project/: manuals, conventions, roadmap; context/: PRD, architecture, hardware,
             ADRs (Portuguese, except the English manual). Index in docs/README.md
 ```
@@ -82,8 +75,9 @@ docs/       project/: manuals, conventions, roadmap; context/: PRD, architecture
 ## Building and testing
 
 Requirements: [ESP-IDF 6.1.1](https://docs.espressif.com/projects/esp-idf/) (on Windows, through
-the EIM installer), Python 3.12, and for the core tests CMake 3.25+, Ninja and a host GCC with
-C++17 support.
+the EIM installer); for the core tests CMake 3.25+, Ninja and a host GCC with C++17 support; for
+the host tool [rustup](https://rustup.rs) (it installs the Rust version pinned in
+`host/rust-toolchain.toml`); Python 3.12 only to regenerate the cases in `conformance/`.
 
 > **Windows:** install the host GCC in a path without spaces (e.g. MSYS2 UCRT64 at `C:\msys64`).
 > MinGW's linker splits paths on spaces and fails if GCC lives under `C:\Users\First Last\...`.
@@ -120,15 +114,13 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan
 cmake --preset tsan && cmake --build --preset tsan && ctest --preset tsan
 ```
 
-Host tool:
+Host tool (from `host`):
 
 ```sh
-cd host
-python -m venv .venv
-.venv/Scripts/activate        # Linux/macOS: source .venv/bin/activate
-pip install -e ".[dev]"
-pytest
-ruff check . && ruff format --check .
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --release     # target/release/esp-logcat
 ```
 
 ## Related

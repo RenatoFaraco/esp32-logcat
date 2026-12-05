@@ -48,12 +48,11 @@ quando o firmware passa a precisar dele):
    (#15, #13)~~; a medição com o analisador (#14) foi para o M6
 7. ~~M5 no firmware: `CommandParser` (#27) e console (#28)~~ e release `v0.3.0` — 11/nov
 8. ~~`esp-logcat shell` (#30), M4a (#22, #23), M4b, `log dump`/`log clear` no firmware (#29)~~
-9. **M5.5 · Toolchain** (combinado em 26/nov): build em ESP-IDF puro (ADR-013) e host em
-   Rust (ADR-014). O `esp-logcat dump` sai do M5 e nasce em Rust aqui. A partir de 26/nov o
-   host Python só recebe correções
+9. ~~**M5.5 · Toolchain** (combinado em 26/nov): build em ESP-IDF puro (ADR-013) e host em
+   Rust (ADR-014), com o `esp-logcat dump`~~ e release `v0.5.0` — 05/dez; o host Python saiu
 10. **Multi-board host** (#103–#107): o host em Rust lendo qualquer placa ESP com qualquer
-    firmware ESP-IDF, várias ao mesmo tempo. A #103 (sessões de referência de cada família)
-    pode ser gravada já, com o host Python
+    firmware ESP-IDF, várias ao mesmo tempo, começando pela #103 (sessões de referência de
+    cada família). As imagens do manual refeitas pelo host em Rust (#130) entram aqui
 11. M6, M7 (stretch)
 
 Os blocos 🖥️ (M3, M4a, M5a) podem ser adiantados sempre que o trabalho com a placa travar.
@@ -141,7 +140,7 @@ ADR-005): muda o build, e entra uma API C na fronteira do componente.
 - **Pronto quando:** CI verde sem PlatformIO e a demo gravada e logando na placa com `idf.py`.
 
 **Host: Rust (ADR-014, [PRD](../context/prd/rust-host.md))**
-- [x] Workspace `host-rs/` (`logcat-wire`, `logcat-serial`, `esp-logcat`) e job Rust no CI
+- [x] Workspace `host-rs/` (hoje `host/`: `logcat-wire`, `logcat-serial`, `esp-logcat`) e job Rust no CI
       (Linux e Windows)
 - [x] `logcat-wire` passando em toda a `conformance/` (#96; mais quatro suítes: `classify`,
       `stream`, `frame`, `session`)
@@ -153,7 +152,8 @@ ADR-005): muda o build, e entra uma API C na fronteira do componente.
 - [x] `tui` com `ratatui`: mesmas teclas e linha de status da TUI Textual (#100)
 - [x] `shell` e `dump` (CRC do bloco): o shell igual ao da #30, com casos compartilhados das
       respostas (`exchange_cases.tsv`); o `dump` grava só os arquivos com CRC conferido (#101)
-- [ ] Host Rust oficial: Python aposentado, `host-rs/` → `host/`, binários nos releases
+- [x] Host Rust oficial: Python aposentado, `host-rs/` → `host/`, binários para Windows,
+      Linux e macOS nos releases, manuais reescritos (#102)
 - **Pronto quando:** critérios do [PRD do host em Rust](../context/prd/rust-host.md) §6 →
   **release `v0.5.0`**.
 
