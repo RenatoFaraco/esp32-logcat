@@ -26,9 +26,8 @@ from esp_logcat.parser import (
     parse_line,
 )
 from esp_logcat.pipeline import events
-from esp_logcat.render import render
 from esp_logcat.session import HEADER, SessionWriter, parse_time
-from esp_logcat.shell import print_reply
+from esp_logcat.shell import print_reply, show_event
 from esp_logcat.stats import StreamStats
 
 CONFORMANCE = Path(__file__).resolve().parents[2] / "conformance"
@@ -296,6 +295,8 @@ def exchanged(steps: list[str]) -> list[str]:
                 exchange.start(bytes.fromhex(value).decode("ascii"), now)
             elif kind == "expire":
                 for reply in exchange.expire(now):
+                    if framer.block_id == reply.id:
+                        framer.cancel_block()  # as Shell._wait does
                     output.extend(printed(reply))
             elif kind == "connect":
                 yield Notice(NoticeKind.CONNECTED, "connect")
@@ -303,19 +304,33 @@ def exchanged(steps: list[str]) -> list[str]:
                 yield Notice(NoticeKind.DISCONNECTED, "drop")
             else:
                 yield bytes.fromhex(value)
+        # The shell cuts its input when it closes: what the pipeline holds is not flushed.
+        raise _CaseEnded
 
-    for event in events(chunks(), StreamStats(), framer=framer):
-        replies, stray = exchange.observe(event, now)
-        if stray:
-            output.append(f"raw:{render(event.line).plain.encode().hex()}")
-        for reply in replies:
-            output.extend(printed(reply))
+    try:
+        for event in events(chunks(), StreamStats(), framer=framer):
+            replies, stray = exchange.observe(event, now)
+            if stray:
+                shown = io.StringIO()
+                show_event(event, True, plain_console(shown), plain_console(io.StringIO()))
+                output.extend(
+                    f"raw:{line.encode().hex()}" for line in shown.getvalue().splitlines()
+                )
+            for reply in replies:
+                output.extend(printed(reply))
+    except _CaseEnded:
+        pass
     return output
+
+
+class _CaseEnded(Exception):
+    """The steps of a case are over."""
 
 
 @parametrized("exchange")
 def test_exchange(row):
     _, hosts, steps, expected = row
+    assert hosts in ("both", "rust")
     if hosts != "both":
         pytest.skip("only the Rust host does this (ADR-014: the Python host is frozen)")
     assert exchanged(steps.split()) == expected.split()

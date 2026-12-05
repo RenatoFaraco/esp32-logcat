@@ -164,8 +164,9 @@ contado em bytes**:
   - nada vai para o disco antes do `#END` com o CRC conferido;
   - um reinício da placa durante o bloco (#56) é reportado como provável causa.
 - **Linhas de resposta fora de contexto** (`#>`, `#.`, `#!`, `#BEGIN` e `#END` sem pedido
-  pendente com aquele id, ou na primeira linha depois de conectar, que pode ser o fim cortado
-  de outra linha): o `shell` e o `dump` as mostram como raw e não agem sobre elas. O `stream`,
+  pendente com aquele id, ou na primeira linha depois de conectar quando o pedido é anterior à
+  conexão, que pode ser o fim cortado de outra linha): o `shell` e o `dump` as mostram como
+  raw e não agem sobre elas. O `stream`,
   que não faz pedidos, só as mostra.
 - As linhas de log que chegam entre linhas de resposta (fora de um bloco) seguem para o stream
   normalmente; o id é o que separa.

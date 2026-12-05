@@ -20,6 +20,7 @@ use esp_logcat::filter::{Filter, Problem};
 use esp_logcat::pipeline::{Event, Pipeline};
 use esp_logcat::render;
 use logcat_wire::line::{IdfLine, Level, Line, LogLine, classify};
+use logcat_wire::reply::RequestId;
 use logcat_wire::session::Timestamp;
 use support::{Row, bytes, check, same, utf8};
 
@@ -275,7 +276,13 @@ fn exchange_case(row: &Row, cut: usize) -> Result<(), String> {
             "send" => {
                 exchange.start(&utf8(value), now).expect("an id");
             }
-            "expire" => got.extend(exchange.expire(now).iter().flat_map(printed)),
+            "expire" => {
+                for reply in exchange.expire(now) {
+                    // As the shell does: the rest of its block is not read.
+                    pipeline.cancel_block(RequestId::Number(reply.id));
+                    got.extend(printed(&reply));
+                }
+            }
             "connect" => {
                 let events = pipeline.connected(kind.to_owned());
                 observe(events, &mut exchange, now, &mut got);

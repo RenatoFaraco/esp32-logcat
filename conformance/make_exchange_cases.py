@@ -7,7 +7,8 @@ The device bytes go through the pipeline with the framer (dump blocks read by by
 the exchange matches the replies to the requests. What is checked is what the shell prints for
 each reply that ends, in order: its lines on stdout and stderr (without colors), the JSON of
 `--json` (byte for byte: the spacing of Python's json.dumps, non-ASCII as \\uXXXX), and the exit
-code. The expectations are written by hand; no host is the oracle.
+code. The expectations are written by hand; no host is the oracle. The glue of the shell
+around the exchange (a block's bytes extending its time) is tested by each host on its own.
 
 The request ids start at 7 and go up. The clock starts at 0 and only moves with `at`. The reply
 timeout is 2 s, the restart timeout 10 s. A case ends with whole lines: what the input leaves
@@ -22,7 +23,8 @@ TSV columns: name, hosts, steps, output.
     feed:<hex>           device bytes
     expire               the requests whose time is up end
 - output, separated by spaces, in order:
-    raw:<hex>            a reply line out of context, shown as a raw line
+    raw:<hex>            a reply line out of context, as the prompt and a pipe show it (one
+                         command, or --json, shows no log)
     out:<hex>, err:<hex> a printed line of a reply that ended
     json:<hex>           its JSON
     code:<n>             its exit code; closes the reply
@@ -105,20 +107,20 @@ CASES = [
             at(10),
             send("info"),
             at(60),
-            feed(wire("#> 7 fw=1.2.0 chip=esp32c3", "#> 7 uptime=120", "#. 7 ok")),
+            feed(wire("#> 7 fw=1.2.0 chip=esp32c3", "#> 7 uptime_ms=120", "#. 7 ok")),
         ],
         reply(
             {
                 "id": 7,
                 "command": "info",
                 "ok": True,
-                "fields": {"fw": "1.2.0", "chip": "esp32c3", "uptime": 120},
+                "fields": {"fw": "1.2.0", "chip": "esp32c3", "uptime_ms": 120},
                 "elapsed_ms": 50,
             },
             0,
-            out("fw      1.2.0"),
-            out("chip    esp32c3"),
-            out("uptime  120"),
+            out("fw         1.2.0"),
+            out("chip       esp32c3"),
+            out("uptime_ms  120"),
         ),
     ),
     (
@@ -177,6 +179,24 @@ CASES = [
             },
             1,
             err("error: bad_level: unknown level Q"),
+        ),
+    ),
+    (
+        # wire-format 2.2: the text may have inner and final spaces; they are kept.
+        "error_text_with_final_spaces",
+        "both",
+        ["connect", at(10), send("log sync"), feed(wire("#! 7 busy try  later  "))],
+        reply(
+            {
+                "id": 7,
+                "command": "log sync",
+                "ok": False,
+                "code": "busy",
+                "text": "try  later  ",
+                "elapsed_ms": 0,
+            },
+            1,
+            err("error: busy: try  later  "),
         ),
     ),
     (
@@ -708,9 +728,10 @@ CASES = [
             at(80),
             feed(
                 block(7, "log_000.txt", FILE_0)
-                + b"#BEGIN 7 log_001.txt 70\n0000:000003 00000"
-                + wire("#! 7 failed log rotated during dump", log(8, 80))
-                + wire("#. 8 ok")
+                # 87 bytes announced: the count ends inside the live "#. 8 ok", which comes
+                # back whole only if the cut line is joined to its end.
+                + b"#BEGIN 7 log_001.txt 87\n0000:000003 00000"
+                + wire("#! 7 failed log rotated during dump", log(8, 80), "#. 8 ok")
             ),
         ],
         [
@@ -731,7 +752,7 @@ CASES = [
                         },
                         {
                             "name": "log_001.txt",
-                            "bytes": 70,
+                            "bytes": 87,
                             "ok": False,
                             "problem": "aborted by the device",
                         },
@@ -744,7 +765,7 @@ CASES = [
                 out(log(1, 10, "boot", boot=42, tag="APP")),
                 out(log(2, 11, "ready", boot=42, tag="APP")),
                 out(f"log_000.txt: 2 lines, {len(FILE_0)} bytes, CRC ok"),
-                out("log_001.txt: 70 bytes, aborted by the device"),
+                out("log_001.txt: 87 bytes, aborted by the device"),
                 err("error: failed: log rotated during dump"),
             ),
             raw("#. 8 ok"),
