@@ -57,6 +57,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Rust host: `esp-logcat shell` and `esp-logcat dump` (#101). The shell does what the Python one
+  does (#30): one command with `--json`, commands from a pipe, and an interactive prompt
+  (rustyline) where the filtered log lines print above the line being typed. A new shared suite,
+  `conformance/exchange_cases.tsv`, holds both hosts to the same replies, printed text and JSON
+  byte for byte. When the device aborts a dump inside a block (`failed log rotated during dump`),
+  the Rust host says why, instead of "dump block damaged". The live log lines that went into the
+  block's byte count come back as lines. `dump` saves each file of the flash whose CRC matches
+  into a new directory (`--out DIR`, default `dump-YYYYMMDD-HHMMSS`). It never writes over a
+  file, and it refuses names that Windows keeps for devices. `logcat-serial` can now write to
+  the port.
 - Rust host: `esp-logcat tui` (#100), on ratatui + crossterm. It has the keys and the status line
   of the Textual TUI: space pause/follow, `f` live filter, `t` PC time, `c` clear, `q` or
   Ctrl+C quit; scrolling with the arrows, PgUp/PgDn, Home/End and the mouse wheel. It also

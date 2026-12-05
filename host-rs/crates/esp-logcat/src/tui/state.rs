@@ -536,6 +536,7 @@ impl State {
                 render::styled(line, time.as_ref().filter(|_| self.show_time)).plain()
             }
             Event::Notice(kind, text) => render::styled_notice(*kind, text).plain(),
+            Event::Block { .. } => String::new(), // only the console reads blocks
         }
     }
 }

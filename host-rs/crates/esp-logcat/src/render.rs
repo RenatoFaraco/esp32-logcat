@@ -32,7 +32,8 @@ pub struct Span {
 pub struct Styled(pub Vec<Span>);
 
 impl Styled {
-    fn push(&mut self, text: impl Into<String>, style: Style) {
+    /// Adds text of this program in a style.
+    pub fn push(&mut self, text: impl Into<String>, style: Style) {
         let text = text.into();
         if !text.is_empty() {
             self.0.push(Span { style, text });
@@ -40,7 +41,7 @@ impl Styled {
     }
 
     /// Text from outside this program, escaped where it must not reach the terminal.
-    fn device(&mut self, text: &str, style: Style) {
+    pub fn device(&mut self, text: &str, style: Style) {
         let mut run = String::new();
         let mut escaping = false;
         for char in text.chars() {

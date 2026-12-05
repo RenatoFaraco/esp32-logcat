@@ -119,6 +119,7 @@ fn line(state: &State, event: &Event) -> Line<'static> {
             render::styled(line, time.as_ref().filter(|_| state.show_time()))
         }
         Event::Notice(kind, text) => render::styled_notice(*kind, text),
+        Event::Block { .. } => render::Styled::default(), // only the console reads blocks
     };
     spans(styled)
 }

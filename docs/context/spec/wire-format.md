@@ -153,9 +153,11 @@ Zero ou mais linhas de dados e **exatamente um** terminador:
 
 - O terminador deve chegar em até **2 s** depois do pedido; senão, "no reply" e o que chegou é
   descartado.
-- Linha de resposta sem pedido pendente com aquele id, ou a primeira linha depois de conectar:
+- Linha de resposta sem pedido pendente com aquele id, ou a primeira linha depois de conectar
+  quando o pedido foi feito antes dessa conexão (pode ser o fim cortado de algo mais velho):
   o `shell` e o `dump` a mostram como raw e não agem sobre ela; o `stream`, que não faz
-  pedidos, só a mostra.
+  pedidos, só a mostra. A resposta a um pedido feito depois de conectar não pode ser mais
+  velha que a conexão: com a placa quieta, ela é a primeira linha, e vale.
 - Entre linhas de resposta podem chegar linhas de log (fora de um bloco); o id é o que separa.
   O host não deduz ordem entre resposta e log.
 
@@ -223,6 +225,15 @@ Respostas que carregam linhas de log inteiras (`log tail`, `log dump`):
   bloco fechado por um `#END` conferido continua válido mesmo que a resposta termine em `#!`.
 - Bloco incompleto (sem bytes por **2 s**, porta caiu, `#!` no meio, CRC que não confere): o
   host descarta o bloco inteiro; nada vai para o disco antes do `#END` conferido.
+- O host em Rust ainda procura, num bloco sem `#END`, a linha `#! <id> <código> [texto]` do
+  próprio pedido, onde quer que comece (o dispositivo a escreve logo depois do último pedaço
+  lido, sem `\n` antes). Vale a **última** ocorrência que forma uma linha de resposta inteira
+  (`\n` em até 170 bytes, código que não é `ok`), entre as poucas mais perto do fim: depois
+  do `#!` verdadeiro só vem log ao vivo. Achou: a resposta termina com esse erro, e o que veio
+  depois dela volta a ser linha, cortada em 1024 bytes como no stream, inclusive a que a
+  contagem partiu ao meio. Um falso positivo exige o arquivo conter `#! <id> ` com o id deste
+  pedido depois do ponto em que o dump parou; o bloco seria descartado de qualquer jeito, só a
+  mensagem muda.
 
 ## 4. Arquivo de sessão do host
 

@@ -2,7 +2,8 @@
 
 use std::fmt;
 use std::io;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -15,6 +16,10 @@ const READ_SIZE: usize = 4096;
 /// Chunks waiting for the screen. Past that the reader waits too: a stopped screen must not
 /// grow the memory.
 const QUEUE: usize = 256;
+/// Writes waiting for the reader: a console sends one request at a time.
+const WRITES: usize = 8;
+/// How long a write may wait for the reader, which looks for writes between reads.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What a transport gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +97,8 @@ pub trait Link {
     /// Reads what there is, waiting a little for the first byte: 0 when nothing came. An error
     /// means the port was lost.
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize>;
+    /// Writes all of `data`. An error means the port was lost.
+    fn write(&mut self, data: &[u8]) -> io::Result<()>;
     /// Sets DTR.
     fn set_dtr(&mut self, on: bool) -> io::Result<()>;
     /// Sets RTS. On Windows it may only reach the device with the next `set_dtr`.
@@ -153,14 +160,95 @@ pub struct Options {
 #[derive(Debug)]
 pub struct Transport {
     events: Option<Receiver<Event>>,
+    writer: Writer,
     stop: Stop,
     reader: Option<JoinHandle<()>>,
+}
+
+/// Sends bytes to the device through the reader of a transport, which writes them between two
+/// reads. Clones write to the same port.
+#[derive(Clone, Debug)]
+pub struct Writer {
+    queue: SyncSender<Pending>,
+    /// The connection open now, counted from 1; 0 while none is.
+    generation: Arc<AtomicU64>,
+}
+
+/// A write for the reader, and where its result goes.
+#[derive(Debug)]
+struct Pending {
+    data: Vec<u8>,
+    done: SyncSender<io::Result<()>>,
+    /// The connection it was meant for: never written to another one.
+    generation: u64,
+    /// Queued, taken by the reader, or abandoned by the writer: whoever changes it first wins.
+    state: Arc<AtomicU8>,
+}
+
+const QUEUED: u8 = 0;
+const TAKEN: u8 = 1;
+const ABANDONED: u8 = 2;
+
+impl Writer {
+    /// Writes `data` to the port, and waits until it was written.
+    ///
+    /// # Errors
+    /// `NotConnected` while no port is open, or when it is lost before the write; `TimedOut`
+    /// when the reader did not take the write in time (nobody reads its events); the system's
+    /// error when the write failed, which also drops the port.
+    pub fn send(&self, data: &[u8]) -> io::Result<()> {
+        let generation = self.generation.load(Ordering::SeqCst);
+        if generation == 0 {
+            return Err(not_connected());
+        }
+        let (done, result) = sync_channel(1);
+        let state = Arc::new(AtomicU8::new(QUEUED));
+        let pending = Pending {
+            data: data.to_vec(),
+            done,
+            generation,
+            state: Arc::clone(&state),
+        };
+        match self.queue.try_send(pending) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => return Err(busy()),
+            Err(TrySendError::Disconnected(_)) => return Err(not_connected()),
+        }
+        match result.recv_timeout(WRITE_TIMEOUT) {
+            Ok(written) => written,
+            Err(RecvTimeoutError::Timeout) => {
+                // Given up: it must not reach the device later. If the reader took it first, it
+                // is being written now, and its result comes.
+                let abandoned = state
+                    .compare_exchange(QUEUED, ABANDONED, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok();
+                if abandoned {
+                    return Err(busy());
+                }
+                result.recv().unwrap_or_else(|_| Err(not_connected()))
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(not_connected()),
+        }
+    }
+}
+
+fn not_connected() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "not connected")
+}
+
+fn busy() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "the serial reader did not take the write",
+    )
 }
 
 impl Transport {
     /// Starts reading.
     pub fn start(bus: impl Bus, options: Options, stop: Stop) -> io::Result<Self> {
         let (out, events) = sync_channel(QUEUE);
+        let (queue, writes) = sync_channel(WRITES);
+        let generation = Arc::new(AtomicU64::new(0));
         let reader = Reader {
             bus,
             current: options.port.clone(),
@@ -168,21 +256,30 @@ impl Transport {
             identity: None,
             stop: stop.clone(),
             out,
+            writes,
+            generation: Arc::clone(&generation),
+            connections: 0,
         };
         let reader = thread::Builder::new()
             .name("serial reader".to_owned())
             .spawn(move || reader.run())?;
         Ok(Self {
             events: Some(events),
+            writer: Writer { queue, generation },
             stop,
             reader: Some(reader),
         })
     }
 
+    /// Writes to the port of this transport.
+    #[must_use]
+    pub fn writer(&self) -> Writer {
+        self.writer.clone()
+    }
+
     /// Waits for the next event. `Ok(None)` when none came in time; an error when the reader
     /// ended.
     pub fn next(&self, time: Duration) -> Result<Option<Event>, Ended> {
-        use std::sync::mpsc::RecvTimeoutError;
         let events = self.events.as_ref().ok_or(Ended)?;
         match events.recv_timeout(time) {
             Ok(event) => Ok(Some(event)),
@@ -216,15 +313,29 @@ struct Reader<B> {
     identity: Option<PortInfo>,
     stop: Stop,
     out: SyncSender<Event>,
+    /// What to write, between two reads.
+    writes: Receiver<Pending>,
+    /// The connection open now, for the writers; 0 while none is.
+    generation: Arc<AtomicU64>,
+    /// Connections so far.
+    connections: u64,
 }
 
 impl<B: Bus> Reader<B> {
     fn run(mut self) {
         while let Some((mut link, connected)) = self.connect() {
+            self.connections += 1;
+            self.generation.store(self.connections, Ordering::SeqCst);
             if !self.send(connected) {
                 return;
             }
-            let Err(error) = self.read(&mut link) else {
+            let result = self.read(&mut link);
+            self.generation.store(0, Ordering::SeqCst);
+            // Writes that came after the last look are not for the next port.
+            while let Ok(pending) = self.writes.try_recv() {
+                let _ = pending.done.send(Err(not_connected()));
+            }
+            let Err(error) = result else {
                 return;
             };
             drop(link);
@@ -247,10 +358,39 @@ impl<B: Bus> Reader<B> {
         }
         let mut buffer = [0; READ_SIZE];
         while !self.stop.is_set() {
+            self.write(link)?;
             let count = link.read(&mut buffer)?;
             let data = buffer.get(..count).unwrap_or_default();
             if !data.is_empty() && !self.send(Event::Bytes(data.to_vec())) {
                 break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes what is waiting. An error when the port was lost.
+    fn write(&mut self, link: &mut B::Link) -> io::Result<()> {
+        while let Ok(pending) = self.writes.try_recv() {
+            if pending.generation != self.connections {
+                // Meant for a port that was lost: not for this one.
+                let _ = pending.done.send(Err(not_connected()));
+                continue;
+            }
+            let taken = pending
+                .state
+                .compare_exchange(QUEUED, TAKEN, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok();
+            if !taken {
+                continue; // its writer gave up on it
+            }
+            let written = link.write(&pending.data);
+            let lost = written
+                .as_ref()
+                .err()
+                .map(|error| io::Error::new(error.kind(), error.to_string()));
+            let _ = pending.done.send(written);
+            if let Some(error) = lost {
+                return Err(error);
             }
         }
         Ok(())
