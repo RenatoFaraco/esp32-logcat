@@ -7,7 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-05
+
+Milestones **M4 · Persistence** (the log kept in flash), **M5.5 · Toolchain** and the rest of
+**M5 · Console** (`log dump`, `log clear`, `esp-logcat dump`). The firmware builds with plain
+ESP-IDF 6.1.1 and is a component with a public C API. `esp-logcat` is now one Rust binary per
+system (Windows, Linux, macOS), with nothing to install, and the Python host is gone.
+
 ### Changed
+
+- **`esp-logcat` is the Rust host, and the Python host is removed** (#102, ADR-014). `host-rs/`
+  became `host/`. Every command of the Python host is there (`ports`, `stream`, `replay`,
+  `tui`, `shell`), plus `dump`, with the same lines, notices, summary and `--json`: the
+  shared cases in `conformance/` hold it to that, and sessions saved by the Python host replay
+  the same. What a user notices:
+  - install by downloading the package of the release, or `cargo install`; no Python, no
+    `.venv`;
+  - the Windows `.exe` carries the C runtime, so it runs on a clean PC;
+  - into a pipe, the output is UTF-8 (the Python host used the system's code page);
+  - restarts are told (`restart #N · REASON`, #98), also when the port dropped;
+  - the TUI is drawn by ratatui, with the same keys and status line.
+
+  The manuals (en/pt) are rewritten for it. Their pictures are still those of v0.4; #130 redraws
+  them with the Rust host. CI runs the host on Linux and Windows and checks that every
+  `conformance/*.tsv` is what its generator writes.
 
 - **The on-board tests run again, as one ESP-IDF test app** in `firmware/test/target` (#93).
   - The LittleFS suite (14 tests) and the NVS suite (5) run one after the other; Unity's
@@ -57,6 +80,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Host binaries on every release (#102): Windows x86_64 (`.zip`), Linux x86_64 (`.tar.gz`,
+  glibc of Ubuntu 22.04 or newer) and macOS on Apple silicon (`.tar.gz`), with `SHA256SUMS`.
+  Built and smoke-tested by `.github/workflows/release.yml`; a pull request on the host builds
+  them too.
 - Rust host: `esp-logcat shell` and `esp-logcat dump` (#101). The shell does what the Python one
   does (#30): one command with `--json`, commands from a pipe, and an interactive prompt
   (rustyline) where the filtered log lines print above the line being typed. A new shared suite,
@@ -159,6 +186,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a file. The in-memory fake for the native tests (`test/support/memory_fs.hpp`) also models
   LittleFS-like blocks, failures on demand, and power cuts that roll every file back to its
   last sync (optionally keeping later bytes, for defensive tests).
+
+### Removed
+
+- The Python host (`host/` with `pyproject.toml`, `src/esp_logcat/`, its tests) and the scripts
+  that drew the manual's pictures with it (`record_session.py`, `record_shell.py`,
+  `manual_screenshots.py`, `readme_cover.py`), #102. The recorded sessions stay, for #130.
 
 ### Fixed
 
@@ -456,7 +489,8 @@ No logging functionality yet.
 - Repository basics: MIT license, `.gitignore`, `.gitattributes` (LF everywhere),
   `.clang-format`.
 
-[Unreleased]: https://github.com/RenatoFaraco/esp32-logcat/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/RenatoFaraco/esp32-logcat/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/RenatoFaraco/esp32-logcat/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/RenatoFaraco/esp32-logcat/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/RenatoFaraco/esp32-logcat/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/RenatoFaraco/esp32-logcat/compare/v0.1.0...v0.2.0

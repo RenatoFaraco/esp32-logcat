@@ -88,14 +88,14 @@ Os blocos 🖥️ (M3, M4a, M5a) podem ser adiantados sempre que o trabalho com 
 - [x] Medição interna: a tarefa de 1 kHz mede o próprio atraso e a varredura reporta
       p50/p99/máx por fase (`TIMING`, #13). A medição externa e o X foram para o M6 (#14)
 
-### M4a · Persistência — lógica 🖥️
+### M4a · Persistência — lógica 🖥️ — `v0.5.0`
 - [x] Interface `FileSystem` + implementação fake em memória para testes (#22): o fake
       também simula partição cheia, falhas e queda de energia em qualquer ponto
 - [x] `RotatingStore`: rotação, limite por arquivo, limite total, descarte, reparo do
       final rasgado com `DEL` + `\n`; `FileLineReader` para ler e contar as linhas (#23)
 - **Pronto quando:** testes de rotação cobrindo encher, girar e descartar.
 
-### M4b · Persistência — integração 🔌
+### M4b · Persistência — integração 🔌 — `v0.5.0`
 - [x] `LittleFsFileSystem` (#24): o log na flash da placa, sync a cada 5 s, testes do
       adaptador na própria placa (`test_target_littlefs`)
 - [x] `NvsBootStore` (#25): o contador de boots na NVS, no campo `boot` de toda linha e no `info`
