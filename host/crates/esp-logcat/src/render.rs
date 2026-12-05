@@ -3,7 +3,7 @@
 //! colors, a line is what the device wrote (`conformance/screen_cases.tsv`): colors change,
 //! content does not.
 //!
-//! The palette is the Python host's (`host/src/esp_logcat/render.py`). Bright blue for D because
+//! The palette is the one the Python host had (up to v0.4.0). Bright blue for D because
 //! plain blue is below 3:1 contrast on the default dark Windows Terminal scheme; V keeps the
 //! terminal's own color.
 

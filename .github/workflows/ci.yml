@@ -126,32 +126,32 @@ jobs:
           check-jsonschema --builtin-schema vendor.github-issue-config .github/ISSUE_TEMPLATE/config.yml
           check-jsonschema --builtin-schema vendor.github-workflows .github/workflows/*.yml
 
-  host:
+  conformance:
+    # The shared cases are written by their generators, never by hand: a TSV that differs from
+    # what its generator writes fails here. The core tests and the host read them.
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: host
     steps:
       - uses: actions/checkout@v5
 
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: host/pyproject.toml
 
       - name: Install
-        run: pip install -e ".[dev]"
+        run: pip install ruff==0.17.1
 
-      - name: Lint
+      - name: Lint the generators
         run: |
-          ruff check .
-          ruff format --check .
+          ruff check conformance
+          ruff format --check conformance
 
-      - name: Tests
-        run: pytest
+      - name: Every TSV is what its generator writes
+        run: |
+          for generator in conformance/make_*_cases.py; do python "$generator"; done
+          git diff --exit-code -- conformance/
+          test -z "$(git status --porcelain -- conformance/)"
 
-  host-rs:
+  host:
     # Windows too: that is where the serial behavior lives (docs/context/hardware.md).
     strategy:
       fail-fast: false
@@ -160,7 +160,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults:
       run:
-        working-directory: host-rs
+        working-directory: host
     steps:
       - uses: actions/checkout@v5
 

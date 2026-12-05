@@ -1,4 +1,4 @@
-//! Reads the shared cases of `conformance/` (also read by the C++ and the Python suites).
+//! Reads the shared cases of `conformance/` (also read by the C++ core tests).
 
 use std::fs;
 use std::path::Path;

@@ -3,7 +3,7 @@
 //! Threads: a worker ([`worker`]) runs the backend (source, pipeline, `--save`) and only sends
 //! events through a bounded queue. The UI moves at most [`state::DRAIN_LIMIT`] of them every
 //! 50 ms and draws once, so ~1 kHz of device lines costs ~20 screen updates a second. The keys
-//! and the status line are those of the Textual TUI (`host/src/esp_logcat/tui/app.py`).
+//! and the status line are those the Textual TUI of the Python host had (up to v0.4.0).
 
 pub mod state;
 pub mod view;

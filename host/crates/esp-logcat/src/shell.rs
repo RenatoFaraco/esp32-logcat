@@ -2,7 +2,7 @@
 //!
 //! A frontend over the same backend as `stream` (ADR-008): a reader thread runs the pipeline with
 //! the framer (dump blocks by byte count) and feeds the [`Exchange`]; the main thread sends
-//! requests and waits for their replies. The modes, as in the Python host's `shell.py`: one
+//! requests and waits for their replies. The modes, as the Python host (up to v0.4.0) had them: one
 //! command (with `--json`), commands from a pipe, and the interactive prompt, where the log
 //! lines print above the line being typed.
 

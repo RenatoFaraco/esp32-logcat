@@ -2,7 +2,7 @@
 //! replies, and how the shell prints them. No I/O and no clock of its own: the caller passes
 //! `now`, the time since any start it likes.
 //!
-//! Rules from ADR-012 sections 1 and 6, as in the Python host's `console.py`:
+//! Rules from ADR-012 sections 1 and 6, as the Python host (up to v0.4.0) had them:
 //! - ids rotate over 1-9999 from a random start, and an id is not used again while a request with
 //!   it is pending, or within the reply timeout after it was taken;
 //! - a reply line whose id has no pending request is out of context: shown as raw, never acted
@@ -124,7 +124,7 @@ impl ReplyBlock {
     }
 }
 
-/// Why a block cannot be used, in the words of the Python host.
+/// Why a block cannot be used, in the words the Python host used.
 fn problem(block: &Block) -> Option<String> {
     match block.state {
         BlockState::Good => None,

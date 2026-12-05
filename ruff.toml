@@ -1,0 +1,7 @@
+# Python is left only in conformance/ (the case generators, checked in CI) and scripts/ (ADR-014:
+# the host is Rust). The rules the Python host had.
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "ANN", "PLE2502"]  # PLE2502: bidi characters in source
