@@ -8,7 +8,9 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 
+from esp_logcat.console import Exchange, RequestIds
 from esp_logcat.events import Block, Notice, NoticeKind
 from esp_logcat.framing import Framer
 from esp_logcat.parser import (
@@ -24,7 +26,9 @@ from esp_logcat.parser import (
     parse_line,
 )
 from esp_logcat.pipeline import events
+from esp_logcat.render import render
 from esp_logcat.session import HEADER, SessionWriter, parse_time
+from esp_logcat.shell import print_reply
 from esp_logcat.stats import StreamStats
 
 CONFORMANCE = Path(__file__).resolve().parents[2] / "conformance"
@@ -39,6 +43,7 @@ SUITES = (
     "restart",
     "replay",
     "save",
+    "exchange",
 )
 
 
@@ -254,3 +259,63 @@ def test_session(row, cut):
         assert written(lambda writer: writer.notice(notice, stamp)) == record
         if kind == "notice":
             assert got == [("notice", stamp, name, text)]
+
+
+# ---------------------------------------------------------------- console exchange
+
+
+def plain_console(buffer: io.StringIO) -> Console:
+    return Console(file=buffer, color_system=None, width=10_000, soft_wrap=True, highlight=False)
+
+
+def printed(reply) -> list[str]:
+    out, err, as_json = io.StringIO(), io.StringIO(), io.StringIO()
+    code = print_reply(reply, plain_console(out), plain_console(err))
+    print_reply(reply, plain_console(as_json), plain_console(io.StringIO()), as_json=True)
+    return [
+        *(f"out:{line.encode().hex()}" for line in out.getvalue().splitlines()),
+        *(f"err:{line.encode().hex()}" for line in err.getvalue().splitlines()),
+        *(f"json:{line.encode().hex()}" for line in as_json.getvalue().splitlines()),
+        f"code:{code}",
+    ]
+
+
+def exchanged(steps: list[str]) -> list[str]:
+    exchange = Exchange(RequestIds(7))
+    framer = Framer(exchange.expects_block)
+    output: list[str] = []
+    now = 0.0
+
+    def chunks():
+        nonlocal now
+        for step in steps:
+            kind, _, value = step.partition(":")
+            if kind == "at":
+                now = int(value) / 1000
+            elif kind == "send":
+                exchange.start(bytes.fromhex(value).decode("ascii"), now)
+            elif kind == "expire":
+                for reply in exchange.expire(now):
+                    output.extend(printed(reply))
+            elif kind == "connect":
+                yield Notice(NoticeKind.CONNECTED, "connect")
+            elif kind == "drop":
+                yield Notice(NoticeKind.DISCONNECTED, "drop")
+            else:
+                yield bytes.fromhex(value)
+
+    for event in events(chunks(), StreamStats(), framer=framer):
+        replies, stray = exchange.observe(event, now)
+        if stray:
+            output.append(f"raw:{render(event.line).plain.encode().hex()}")
+        for reply in replies:
+            output.extend(printed(reply))
+    return output
+
+
+@parametrized("exchange")
+def test_exchange(row):
+    _, hosts, steps, expected = row
+    if hosts != "both":
+        pytest.skip("only the Rust host does this (ADR-014: the Python host is frozen)")
+    assert exchanged(steps.split()) == expected.split()
