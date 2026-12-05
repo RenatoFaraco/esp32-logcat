@@ -5,6 +5,7 @@
 //! `stream` and the TUI are consumers.
 
 pub mod console;
+pub mod dump;
 pub mod filter;
 pub mod pipeline;
 pub mod render;

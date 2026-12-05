@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use anstream::AutoStream;
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand};
-use esp_logcat::console::{COMMANDS, Exchange};
+use esp_logcat::console::{self, COMMANDS, Exchange};
+use esp_logcat::dump::{self, Saved};
 use esp_logcat::filter::Filter;
 use esp_logcat::pipeline::{Pipeline, reason};
 use esp_logcat::render::{self, Span, Styled};
@@ -68,6 +69,11 @@ The shell adds the request id. Type help at the prompt for the list of commands.
 ",
     filter_help!()
 );
+const DUMP_HELP: &str =
+    "dump asks the device for its flash log (`log dump`, one block per file) and saves each file
+whose CRC matches, as the device has it, into a new directory: nothing is written over. A file
+that did not arrive whole is reported and left out (exit code 1). Read the files with:
+  esp-logcat replay DIR/log_000.txt";
 const SAVE_HELP: &str = "Save the whole session (every line, unfiltered, with the PC time) to \
                          FILE; replay reads it back";
 
@@ -103,6 +109,22 @@ enum Command {
     /// Send console commands to the device
     #[command(after_help = SHELL_HELP)]
     Shell(ShellArgs),
+    /// Save the log files of the device's flash, checked by their CRC
+    #[command(after_help = DUMP_HELP)]
+    Dump(DumpArgs),
+}
+
+#[derive(Args)]
+struct DumpArgs {
+    /// Serial port (default: the native USB port, if unique)
+    #[arg(long)]
+    port: Option<String>,
+    /// Baud rate
+    #[arg(long, default_value_t = 115_200, value_parser = clap::value_parser!(u32).range(1..))]
+    baud: u32,
+    /// A new directory for the files (default: dump-YYYYMMDD-HHMMSS)
+    #[arg(long, value_name = "DIR")]
+    out: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -192,6 +214,7 @@ fn main() -> ExitCode {
         Command::Replay(args) => replay(args),
         Command::Tui(args) => tui(args),
         Command::Shell(args) => shell(args),
+        Command::Dump(args) => dump_files(args),
     };
     done.unwrap_or_else(|error| {
         complain(&format!(
@@ -401,6 +424,123 @@ fn shell(args: ShellArgs) -> io::Result<ExitCode> {
             .err(&summary);
     }
     Ok(ExitCode::from(code))
+}
+
+fn dump_files(args: DumpArgs) -> io::Result<ExitCode> {
+    const NAME: &str = "dump";
+    let dir = args.out.unwrap_or_else(|| {
+        let now = jiff::Zoned::now().datetime();
+        let part = |value: i8| u8::try_from(value).unwrap_or_default();
+        dump::default_dir(
+            (
+                u16::try_from(now.year()).unwrap_or_default(),
+                part(now.month()),
+                part(now.day()),
+            ),
+            (part(now.hour()), part(now.minute()), part(now.second())),
+        )
+    });
+    let shown = render::escaped(&dir.display().to_string());
+    if dir.exists() {
+        usage_error(
+            NAME,
+            &format!("{shown} exists: a dump goes into a new directory"),
+        );
+    }
+    let Some(port) = chosen_port(args.port)? else {
+        return Ok(ExitCode::from(USAGE));
+    };
+    let interrupt = Arc::new(Interrupt::default());
+    {
+        let interrupt = Arc::clone(&interrupt);
+        ctrlc::set_handler(move || {
+            if !interrupt.hit() {
+                std::process::exit(INTERRUPTED);
+            }
+        })
+        .map_err(io::Error::other)?;
+    }
+    let mut printer = TerminalPrinter::new();
+    let stop = Stop::default();
+    let options = Options {
+        port,
+        baud: args.baud,
+        reset: false,
+    };
+    let transport = Transport::start(System, options, stop.clone())?;
+    let shell = Shell::start(
+        transport,
+        stop,
+        Exchange::default(),
+        Filter::default(),
+        None,
+    )?;
+    if !shell.wait_connected(shell::CONNECT_TIMEOUT) {
+        complain(&format!(
+            "esp-logcat: {}",
+            render::escaped(&shell.not_open())
+        ));
+        return Ok(ExitCode::FAILURE);
+    }
+    let Ok(reply) = shell.request("log dump", &interrupt) else {
+        return Ok(ExitCode::from(u8::try_from(INTERRUPTED).unwrap_or(1)));
+    };
+    drop(shell); // the port is closed before the disk is written
+    let dim = |text: String| {
+        Styled(vec![Span {
+            style: render::SUMMARY_STYLE,
+            text,
+        }])
+    };
+    let (saved, written) = match dump::save(&reply, &dir) {
+        Ok(saved) => (saved, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    let mut complete = written.is_none() && reply.ok();
+    let (mut files, mut bytes) = (0, 0);
+    for entry in &saved {
+        match entry {
+            Saved::Written(path, size) => {
+                files += 1;
+                bytes += size;
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                printer.out(&dim(format!("{name}: {size} bytes, CRC ok")));
+            }
+            Saved::Skipped(name, why) => {
+                complete = false;
+                printer.err(&console_error(&format!("{name}: not saved, {why}")));
+            }
+        }
+    }
+    if let Some(error) = written {
+        let text = format!("cannot write into {shown}: {}", reason(&error));
+        printer.err(&console_error(&text));
+    }
+    // The device's own error, or why there was no reply: as the shell says it.
+    for line in console::printed(&reply).err {
+        printer.err(&line);
+    }
+    let summary = if files == 0 {
+        "nothing saved".to_owned()
+    } else {
+        format!("{files} files, {bytes} bytes in {shown}")
+    };
+    printer.out(&dim(summary));
+    Ok(if complete {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// An error line, as the shell prints them.
+fn console_error(text: &str) -> Styled {
+    let mut line = Styled::default();
+    let style = anstyle::Style::new()
+        .fg_color(Some(anstyle::Color::Ansi(anstyle::AnsiColor::Red)))
+        .effects(anstyle::Effects::BOLD);
+    line.device(text, style);
+    line
 }
 
 /// Whether stdout shows colors (a terminal, and `NO_COLOR` is not set). On Windows this also

@@ -96,3 +96,11 @@ fn shell_help_lists_the_commands() {
     assert!(text.starts_with("commands (the shell adds the request id):"));
     assert!(text.contains("crash panic | crash wdt"));
 }
+
+#[test]
+fn dump_never_writes_into_an_existing_directory() {
+    // The tests run in the crate's directory, which exists.
+    let output = run(&["dump", "--out", "src"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("src exists: a dump goes into a new directory"));
+}
