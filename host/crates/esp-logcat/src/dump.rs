@@ -75,14 +75,14 @@ pub fn save(reply: &Reply, dir: &Path) -> io::Result<Vec<Saved>> {
             continue;
         }
         if let Some(why) = unsafe_name(name) {
-            saved.push(Saved::Skipped(name.clone(), format!("{why}: not saved")));
+            saved.push(Saved::Skipped(name.clone(), why.to_string()));
             continue;
         }
         let folded = name.to_ascii_lowercase();
         if names.contains(&folded) {
             saved.push(Saved::Skipped(
                 name.clone(),
-                "sent twice: saved once".to_owned(),
+                "sent twice; the first one is saved".to_owned(),
             ));
             continue;
         }
@@ -188,14 +188,11 @@ mod tests {
                     "log_001.txt".to_owned(),
                     "CRC mismatch: #END says 00000000, content is f6c7f2c4".to_owned()
                 ),
-                Saved::Skipped(
-                    "CON".to_owned(),
-                    "a device name on Windows: not saved".to_owned()
-                ),
+                Saved::Skipped("CON".to_owned(), "a device name on Windows".to_owned()),
                 Saved::Written(dir.join("log_002.txt"), 3),
                 Saved::Skipped(
                     "LOG_000.TXT".to_owned(),
-                    "sent twice: saved once".to_owned()
+                    "sent twice; the first one is saved".to_owned()
                 ),
             ]
         );

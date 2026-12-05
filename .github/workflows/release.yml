@@ -57,21 +57,32 @@ jobs:
           "$bin" --version
           "$bin" replay host/tests/fixtures/two_boots_esp32c3.log > /dev/null
 
+      - name: The Windows binary carries the C runtime (a clean PC has no VC++ redistributable)
+        if: runner.os == 'Windows'
+        run: |
+          if grep -qai vcruntime140 "host/target/${{ matrix.target }}/release/esp-logcat.exe"; then
+            echo "esp-logcat.exe imports the VC++ runtime: +crt-static was lost"; exit 1
+          fi
+
       - name: Package
+        # Staged and packed in pkg/, which in the end holds only the package: the staging folder
+        # never reaches the artifact.
         run: |
           name="esp-logcat-$VERSION-${{ matrix.target }}"
-          mkdir "$name"
-          cp "host/target/${{ matrix.target }}/release/esp-logcat${{ matrix.exe }}" README.md LICENSE "$name/"
+          mkdir -p "pkg/$name"
+          cp "host/target/${{ matrix.target }}/release/esp-logcat${{ matrix.exe }}" README.md LICENSE "pkg/$name/"
+          cd pkg
           if [ "${{ runner.os }}" = "Windows" ]; then
             7z a "$name.zip" "$name" > /dev/null
           else
             tar czf "$name.tar.gz" "$name"
           fi
+          rm -r "$name"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target }}
-          path: esp-logcat-*.*
+          path: pkg/*
           if-no-files-found: error
 
   publish:
@@ -88,12 +99,17 @@ jobs:
 
       - name: Checksums
         working-directory: dist
-        run: sha256sum esp-logcat-* > SHA256SUMS
+        run: sha256sum *.zip *.tar.gz > SHA256SUMS
 
       - name: Draft release with the packages
+        # A re-run finds the release there and replaces its packages.
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "$TAG" --notes "Draft: the notes come from CHANGELOG.md."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "$TAG" --notes "Draft: the notes come from CHANGELOG.md."
+          fi

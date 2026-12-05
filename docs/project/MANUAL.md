@@ -78,11 +78,17 @@ Abra um **terminal novo** (o PATH só vale nos terminais abertos depois) e confi
 `esp-logcat --version`. Sem o PATH, use o caminho completo:
 `C:\tools\esp-logcat\esp-logcat.exe stream`.
 
-**Linux e macOS.** `tar xzf esp-logcat-*.tar.gz` e copie o `esp-logcat` para uma pasta do PATH
-(`~/.local/bin`, por exemplo). No Linux, a porta serial exige que o seu usuário esteja no
+**Para atualizar**, basta trocar o `esp-logcat.exe` de `C:\tools\esp-logcat` pelo do pacote
+novo (o PATH já aponta para lá). Os comandos acima são só para a primeira vez: repetidos,
+o `Rename-Item` falha porque a pasta já existe, e o PATH ganharia a mesma pasta duas vezes.
+
+**Linux e macOS.** `tar xzf esp-logcat-*.tar.gz` cria a pasta `esp-logcat-<versão>-<alvo>/`;
+copie o `esp-logcat` de dentro dela para uma pasta do PATH
+(`cp esp-logcat-*/esp-logcat ~/.local/bin/`, por exemplo). No Linux, a porta serial exige que o seu usuário esteja no
 grupo `dialout` (`sudo usermod -aG dialout $USER`, e entre de novo na sessão). No macOS, o
 binário não é assinado: na primeira vez, libere-o com
-`xattr -d com.apple.quarantine esp-logcat`. Os dois são testados no CI, mas não com a placa.
+`xattr -d com.apple.quarantine ~/.local/bin/esp-logcat`. Os dois são compilados e passam
+por um teste rápido no CI, mas não foram testados com a placa.
 
 **Do código-fonte** (para quem vai mexer na ferramenta): com o Rust instalado pelo
 [rustup](https://rustup.rs), na raiz do repositório:

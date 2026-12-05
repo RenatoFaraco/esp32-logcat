@@ -79,11 +79,17 @@ Open a **new terminal** (the PATH only applies to terminals opened afterwards) a
 `esp-logcat --version`. Without the PATH, use the full path:
 `C:\tools\esp-logcat\esp-logcat.exe stream`.
 
-**Linux and macOS.** `tar xzf esp-logcat-*.tar.gz` and copy `esp-logcat` into a folder on the
-PATH (`~/.local/bin`, for example). On Linux, the serial port needs your user in the `dialout`
+**To update**, just replace the `esp-logcat.exe` in `C:\tools\esp-logcat` with the one from the
+new package (the PATH already points there). The commands above are for the first time only:
+run again, `Rename-Item` fails because the folder exists, and the PATH would get the same
+folder twice.
+
+**Linux and macOS.** `tar xzf esp-logcat-*.tar.gz` creates the folder
+`esp-logcat-<version>-<target>/`; copy the `esp-logcat` inside it into a folder on the PATH
+(`cp esp-logcat-*/esp-logcat ~/.local/bin/`, for example). On Linux, the serial port needs your user in the `dialout`
 group (`sudo usermod -aG dialout $USER`, then log in again). On macOS, the binary is not
-signed: the first time, allow it with `xattr -d com.apple.quarantine esp-logcat`. Both are
-tested in CI, but not with the board.
+signed: the first time, allow it with `xattr -d com.apple.quarantine ~/.local/bin/esp-logcat`.
+Both are built and smoke-tested in CI, but not tested with the board.
 
 **From source** (for people who will work on the tool): with Rust installed through
 [rustup](https://rustup.rs), from the repository root:
