@@ -4,13 +4,16 @@ use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 
 use anstream::AutoStream;
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use esp_logcat::console::{COMMANDS, Exchange};
 use esp_logcat::filter::Filter;
 use esp_logcat::pipeline::{Pipeline, reason};
 use esp_logcat::render::{self, Span, Styled};
+use esp_logcat::shell::{self, Interrupt, Printer, SharedPrinter, Shell};
 use esp_logcat::source::read_file;
 use esp_logcat::stream::{Stream, follow};
 use esp_logcat::tui::worker::Source;
@@ -49,6 +52,22 @@ c clear · q or Ctrl+C quit. The summary is printed when the TUI closes.
 ",
     filter_help!()
 );
+const SHELL_HELP: &str = concat!(
+    "\
+one command, then exit (0 when it worked, 1 otherwise):
+  esp-logcat shell info
+  esp-logcat shell log level APP D
+  esp-logcat shell stats --json
+interactive (log lines show between the replies, filtered like stream):
+  esp-logcat shell
+  esp-logcat shell \"*:W\"
+from a pipe, one command per line:
+  \"info`nstats\" | esp-logcat shell          (PowerShell)
+The shell adds the request id. Type help at the prompt for the list of commands.
+
+",
+    filter_help!()
+);
 const SAVE_HELP: &str = "Save the whole session (every line, unfiltered, with the PC time) to \
                          FILE; replay reads it back";
 
@@ -81,6 +100,26 @@ enum Command {
     /// Follow the device interactively (scroll, pause, live filter)
     #[command(after_help = TUI_HELP)]
     Tui(TuiArgs),
+    /// Send console commands to the device
+    #[command(after_help = SHELL_HELP)]
+    Shell(ShellArgs),
+}
+
+#[derive(Args)]
+struct ShellArgs {
+    /// A device command (info, stats, log ..., reboot, crash ...) to run once, or filters for the
+    /// log lines of the interactive shell
+    #[arg(value_name = "COMMAND | TAG:L")]
+    words: Vec<String>,
+    /// Serial port (default: the native USB port, if unique)
+    #[arg(long)]
+    port: Option<String>,
+    /// Baud rate
+    #[arg(long, default_value_t = 115_200, value_parser = clap::value_parser!(u32).range(1..))]
+    baud: u32,
+    /// One command: print the reply as JSON
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -152,6 +191,7 @@ fn main() -> ExitCode {
         Command::Stream(args) => stream(args),
         Command::Replay(args) => replay(args),
         Command::Tui(args) => tui(args),
+        Command::Shell(args) => shell(args),
     };
     done.unwrap_or_else(|error| {
         complain(&format!(
@@ -262,6 +302,167 @@ fn tui(args: TuiArgs) -> io::Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn shell(args: ShellArgs) -> io::Result<ExitCode> {
+    const NAME: &str = "shell";
+    const COMMAND_WORDS: &str = "a device command starts with one of: info stats log reboot crash";
+    if args.words == ["help"] {
+        println!("{}", shell::HELP);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let one_command = shell::is_command(&args.words);
+    let mut filter = Filter::default();
+    if !one_command {
+        if args.json {
+            usage_error(
+                NAME,
+                "--json goes with one command: esp-logcat shell stats --json",
+            );
+        }
+        // A filter here always has its level: a mistyped command ("infoo") must not open the
+        // prompt as if it were a tag filter.
+        if let Some(stray) = args.words.iter().find(|word| !word.contains(':')) {
+            let stray = render::escaped(stray);
+            let message = if COMMANDS.contains(&stray.as_str()) {
+                format!(
+                    "the command comes first ({stray} ...); filters are only for the interactive \
+                     shell"
+                )
+            } else {
+                format!("unknown command: {stray} ({COMMAND_WORDS}; a filter is TAG:L)")
+            };
+            usage_error(NAME, &message);
+        }
+        filter = match Filter::parse(&args.words) {
+            Ok(filter) => filter,
+            Err(error) => {
+                let message = format!("{error} ({COMMAND_WORDS})");
+                usage_error(NAME, &render::escaped(&message))
+            }
+        };
+    }
+    let Some(port) = chosen_port(args.port)? else {
+        return Ok(ExitCode::from(USAGE));
+    };
+    let interactive = !one_command && io::stdin().is_terminal() && io::stdout().is_terminal();
+
+    let interrupt = Arc::new(Interrupt::default());
+    {
+        let interrupt = Arc::clone(&interrupt);
+        ctrlc::set_handler(move || {
+            // Waiting for a reply, it abandons the request; at the prompt, the prompt has it.
+            if !interrupt.hit() && !interactive {
+                std::process::exit(INTERRUPTED);
+            }
+        })
+        .map_err(io::Error::other)?;
+    }
+    let mut editor = None;
+    let printer: SharedPrinter = if interactive {
+        let mut prompt = rustyline::DefaultEditor::new().map_err(io::Error::other)?;
+        let colors = colors_on_stdout();
+        let printer = prompt.create_external_printer().map_err(io::Error::other)?;
+        editor = Some(prompt);
+        Arc::new(Mutex::new(PromptPrinter { printer, colors }))
+    } else {
+        Arc::new(Mutex::new(TerminalPrinter::new()))
+    };
+
+    let stop = Stop::default();
+    let options = Options {
+        port,
+        baud: args.baud,
+        reset: false,
+    };
+    let transport = Transport::start(System, options, stop.clone())?;
+    let logs = (!one_command).then(|| Arc::clone(&printer));
+    let shell = Shell::start(transport, stop, Exchange::default(), filter, logs)?;
+    let code = if one_command {
+        shell::run_one(&shell, &args.words, args.json, &printer, &interrupt)
+    } else if let Some(editor) = &mut editor {
+        Ok(shell::run_prompt(&shell, editor, &printer, &interrupt).map_err(io::Error::other)?)
+    } else {
+        shell::run_lines(&shell, io::stdin().lock(), &printer, &interrupt)
+    };
+    let Ok(code) = code else {
+        // Interrupted: the shell's code for a program ended by Ctrl+C.
+        return Ok(ExitCode::from(u8::try_from(INTERRUPTED).unwrap_or(1)));
+    };
+    if !one_command {
+        // Closed first: the reader has stopped, so the summary counts everything shown.
+        let summary = Styled(vec![Span {
+            style: render::SUMMARY_STYLE,
+            text: shell.close(),
+        }]);
+        printer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .err(&summary);
+    }
+    Ok(ExitCode::from(code))
+}
+
+/// Whether stdout shows colors (a terminal, and `NO_COLOR` is not set). On Windows this also
+/// turns on the escape codes of the console.
+fn colors_on_stdout() -> bool {
+    AutoStream::choice(&io::stdout()) != anstream::ColorChoice::Never
+        && AutoStream::auto(io::stdout()).current_choice() != anstream::ColorChoice::Never
+}
+
+/// Prints to stdout and stderr, with colors where they show.
+struct TerminalPrinter {
+    out: AutoStream<io::Stdout>,
+    err: AutoStream<io::Stderr>,
+}
+
+impl TerminalPrinter {
+    fn new() -> Self {
+        Self {
+            out: AutoStream::auto(io::stdout()),
+            err: AutoStream::auto(io::stderr()),
+        }
+    }
+}
+
+impl Printer for TerminalPrinter {
+    fn out(&mut self, line: &Styled) {
+        // A closed stdout (`| head`) is not a reason to stop talking to the device.
+        let _ = writeln!(self.out, "{}", line.ansi());
+        let _ = self.out.flush();
+    }
+
+    fn err(&mut self, line: &Styled) {
+        let _ = writeln!(self.err, "{}", line.ansi());
+        let _ = self.err.flush();
+    }
+}
+
+/// Prints above the line being typed at the prompt.
+struct PromptPrinter<P> {
+    printer: P,
+    colors: bool,
+}
+
+impl<P: rustyline::ExternalPrinter + Send> PromptPrinter<P> {
+    fn print(&mut self, line: &Styled) {
+        let text = if self.colors {
+            line.ansi()
+        } else {
+            line.plain()
+        };
+        let _ = self.printer.print(format!("{text}\n"));
+    }
+}
+
+impl<P: rustyline::ExternalPrinter + Send> Printer for PromptPrinter<P> {
+    fn out(&mut self, line: &Styled) {
+        self.print(line);
+    }
+
+    fn err(&mut self, line: &Styled) {
+        self.print(line);
+    }
 }
 
 /// The TUI draws on a terminal: into a pipe or a file it would write escape codes, and a half

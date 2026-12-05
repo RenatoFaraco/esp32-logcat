@@ -171,6 +171,14 @@ impl Reply {
         }
     }
 
+    /// A request that ended without a reply, for `why`.
+    #[must_use]
+    pub fn failed(id: u16, command: &str, why: &str) -> Self {
+        let mut reply = Self::new(id, command.to_owned());
+        reply.failure = why.to_owned();
+        reply
+    }
+
     /// The first word of the command.
     #[must_use]
     pub fn verb(&self) -> &str {

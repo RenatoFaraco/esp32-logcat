@@ -49,3 +49,50 @@ fn tui_needs_a_terminal() {
     assert!(stderr(&output).contains("the output is not a terminal"));
     assert!(output.stdout.is_empty(), "nothing drawn into the pipe");
 }
+
+#[test]
+fn shell_json_goes_with_one_command() {
+    let output = run(&["shell", "--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output).contains("--json goes with one command: esp-logcat shell stats --json")
+    );
+}
+
+#[test]
+fn shell_wants_the_command_first() {
+    let output = run(&["shell", "*:W", "info"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains(
+        "the command comes first (info ...); filters are only for the interactive shell"
+    ));
+}
+
+#[test]
+fn shell_does_not_take_a_typo_for_a_filter() {
+    let output = run(&["shell", "infoo"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains(
+        "unknown command: infoo (a device command starts with one of: info stats log reboot \
+         crash; a filter is TAG:L)"
+    ));
+}
+
+#[test]
+fn shell_says_what_a_bad_filter_could_have_been() {
+    let output = run(&["shell", "APP:Z"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        stderr(&output)
+            .contains("(a device command starts with one of: info stats log reboot crash)")
+    );
+}
+
+#[test]
+fn shell_help_lists_the_commands() {
+    let output = run(&["shell", "help"]);
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.starts_with("commands (the shell adds the request id):"));
+    assert!(text.contains("crash panic | crash wdt"));
+}

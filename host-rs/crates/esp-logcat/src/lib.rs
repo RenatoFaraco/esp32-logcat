@@ -8,6 +8,7 @@ pub mod console;
 pub mod filter;
 pub mod pipeline;
 pub mod render;
+pub mod shell;
 pub mod source;
 pub mod stream;
 pub mod tui;
