@@ -1,0 +1,99 @@
+name: Release
+
+# The host binaries of a release (ADR-014 section 6). A pull request that touches the host only
+# builds them, so a broken package shows up before the tag. A v* tag builds them and creates the
+# GitHub Release as a draft with the packages attached; its notes come from CHANGELOG.md and a
+# person publishes it.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "host/**"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            exe: .exe
+          # The oldest supported runner: the binary needs the glibc it was linked against, or newer.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            exe: ""
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            exe: ""
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        working-directory: host
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - name: Build
+        working-directory: host
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Smoke test (runs, and replays a capture of the board)
+        run: |
+          bin="host/target/${{ matrix.target }}/release/esp-logcat${{ matrix.exe }}"
+          "$bin" --version
+          "$bin" replay host/tests/fixtures/two_boots_esp32c3.log > /dev/null
+
+      - name: Package
+        run: |
+          name="esp-logcat-$VERSION-${{ matrix.target }}"
+          mkdir "$name"
+          cp "host/target/${{ matrix.target }}/release/esp-logcat${{ matrix.exe }}" README.md LICENSE "$name/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "$name.zip" "$name" > /dev/null
+          else
+            tar czf "$name.tar.gz" "$name"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: esp-logcat-*.*
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum esp-logcat-* > SHA256SUMS
+
+      - name: Draft release with the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "$TAG" --notes "Draft: the notes come from CHANGELOG.md."
