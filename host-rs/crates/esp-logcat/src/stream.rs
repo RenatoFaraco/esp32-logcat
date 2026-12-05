@@ -125,6 +125,8 @@ impl<O: Write, E: Write> Stream<O, E> {
                     self.out.write_all(text.as_bytes())?;
                 }
                 Event::Notice(kind, text) => self.say(&render::styled_notice(kind, &text)),
+                // Only the console reads blocks.
+                Event::Block { .. } => {}
             }
         }
         self.out.flush()

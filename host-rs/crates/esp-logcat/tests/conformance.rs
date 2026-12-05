@@ -13,7 +13,9 @@ mod support;
 use std::fmt::Write as _;
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use esp_logcat::console::{self, Exchange, Reply, RequestIds};
 use esp_logcat::filter::{Filter, Problem};
 use esp_logcat::pipeline::{Event, Pipeline};
 use esp_logcat::render;
@@ -113,6 +115,7 @@ fn described(event: &Event) -> String {
         Event::Line(line, Some(time)) => format!("line@{time}:{}", hex(&render::line(line))),
         Event::Notice(_, text) if text == "connect" || text == "drop" => text.clone(),
         Event::Notice(kind, text) => format!("note:{}:{}", kind.name(), hex(text)),
+        Event::Block { block, .. } => format!("block:{}", block.name),
     }
 }
 
@@ -227,5 +230,74 @@ fn save_case(row: &Row, cut: usize) -> Result<(), String> {
 fn save() {
     for cut in [usize::MAX, 1, 7] {
         check("save", |row| save_case(row, cut));
+    }
+}
+
+/// What the shell prints for a reply, as the cases write it.
+fn printed(reply: &Reply) -> Vec<String> {
+    let shown = console::printed(reply);
+    let mut out: Vec<String> = Vec::new();
+    out.extend(
+        shown
+            .out
+            .iter()
+            .map(|line| format!("out:{}", hex(&line.plain()))),
+    );
+    out.extend(
+        shown
+            .err
+            .iter()
+            .map(|line| format!("err:{}", hex(&line.plain()))),
+    );
+    out.push(format!("json:{}", hex(&console::reply_json(reply))));
+    out.push(format!("code:{}", shown.code));
+    out
+}
+
+fn exchange_case(row: &Row, cut: usize) -> Result<(), String> {
+    let mut pipeline = Pipeline::console(None);
+    let mut exchange = Exchange::new(RequestIds::starting_at(7));
+    let mut now = Duration::ZERO;
+    let mut got = Vec::new();
+    let observe = |events: Vec<Event>, exchange: &mut Exchange, now, got: &mut Vec<String>| {
+        for event in events {
+            let (replies, stray) = exchange.observe(&event, now);
+            if stray && let Event::Line(line, _) = &event {
+                got.push(format!("raw:{}", hex(&render::line(line))));
+            }
+            got.extend(replies.iter().flat_map(printed));
+        }
+    };
+    for step in row[2].split_whitespace() {
+        let (kind, value) = step.split_once(':').unwrap_or((step, ""));
+        match kind {
+            "at" => now = Duration::from_millis(value.parse().expect("ms")),
+            "send" => {
+                exchange.start(&utf8(value), now).expect("an id");
+            }
+            "expire" => got.extend(exchange.expire(now).iter().flat_map(printed)),
+            "connect" => {
+                let events = pipeline.connected(kind.to_owned());
+                observe(events, &mut exchange, now, &mut got);
+            }
+            "drop" => {
+                let events = pipeline.disconnected(kind.to_owned());
+                observe(events, &mut exchange, now, &mut got);
+            }
+            _ => {
+                for piece in bytes(value).chunks(cut) {
+                    let events = pipeline.feed_framed(piece, |id| exchange.expects(id));
+                    observe(events, &mut exchange, now, &mut got);
+                }
+            }
+        }
+    }
+    same(&got.join(" "), &row[3])
+}
+
+#[test]
+fn exchange() {
+    for cut in [usize::MAX, 1, 7] {
+        check("exchange", |row| exchange_case(row, cut));
     }
 }

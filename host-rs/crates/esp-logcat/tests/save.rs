@@ -40,6 +40,7 @@ fn kinds(events: &[Event]) -> Vec<String> {
         .map(|event| match event {
             Event::Line(..) => "line".to_owned(),
             Event::Notice(kind, _) => kind.name().to_owned(),
+            Event::Block { .. } => "block".to_owned(),
         })
         .collect()
 }

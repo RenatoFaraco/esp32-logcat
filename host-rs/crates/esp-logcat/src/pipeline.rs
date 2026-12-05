@@ -3,7 +3,11 @@
 //! line as the splitter gave it, and the notices of the transport), so that a replay of the
 //! file runs the same input through the same code and shows the same thing.
 //!
-//! The shared cases are in `conformance/`: `pipeline`, `restart`, `replay` and `save`.
+//! The shell reads with the framer instead of the splitter ([`Pipeline::console`]): the dump
+//! blocks of its requests are read by byte count (wire-format section 3).
+//!
+//! The shared cases are in `conformance/`: `pipeline`, `restart`, `replay`, `save` and
+//! `exchange`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -12,7 +16,9 @@ use std::io::{self, Write};
 use logcat_wire::continuity::{self, Continuity, Counters, RestartCause};
 use logcat_wire::encoding::Decoder;
 use logcat_wire::fifo::Fifo;
+use logcat_wire::frame::{Block, BlockState, Framer, Item};
 use logcat_wire::line::{Line, classify_with};
+use logcat_wire::reply::{Reply, RequestId};
 use logcat_wire::session::{
     self, HEADER, Record, Timestamp, read_record, write_line, write_notice,
 };
@@ -100,6 +106,13 @@ pub enum Event {
     Line(Line, Option<Timestamp>),
     /// About the stream.
     Notice(NoticeKind, String),
+    /// A dump block of a request (console only).
+    Block {
+        /// The block.
+        block: Block,
+        /// The device ended the reply inside it: its `#!` line comes next.
+        aborted: bool,
+    },
 }
 
 /// The PC's local time, now.
@@ -176,6 +189,10 @@ pub struct Pipeline {
     /// Replay.
     file: Option<File>,
     recorder: Option<Recorder>,
+    /// Console: reads the blocks of the requests.
+    framer: Option<Framer>,
+    /// After a dump aborted by the device, the start of a live line that went into the block.
+    carry: Vec<u8>,
 }
 
 impl fmt::Debug for Pipeline {
@@ -192,6 +209,17 @@ impl Pipeline {
     pub fn live(clock: Option<Clock>) -> Self {
         Self {
             clock,
+            ..Self::default()
+        }
+    }
+
+    /// A live device spoken to by the shell: the dump blocks of its requests are read by byte
+    /// count ([`Pipeline::feed_framed`]).
+    #[must_use]
+    pub fn console(clock: Option<Clock>) -> Self {
+        Self {
+            clock,
+            framer: Some(Framer::default()),
             ..Self::default()
         }
     }
@@ -237,7 +265,8 @@ impl Pipeline {
         out
     }
 
-    /// The port was lost, or the file could not be read: the torn tail comes first.
+    /// The port was lost, or the file could not be read: the torn tail comes first (and the
+    /// block being read, lost).
     pub fn disconnected(&mut self, text: String) -> Vec<Event> {
         let mut out = self.flush_tail();
         self.notice(NoticeKind::Disconnected, text, None, &mut out);
@@ -249,6 +278,97 @@ impl Pipeline {
         let mut out = Vec::new();
         self.notice(NoticeKind::Waiting, text, None, &mut out);
         out
+    }
+
+    /// Takes bytes of the device read by the console. `expects` says whether a request waits for
+    /// a reply: only then is its `#BEGIN` a block. Without a framer, the same as `feed`.
+    pub fn feed_framed(&mut self, data: &[u8], expects: impl Fn(RequestId) -> bool) -> Vec<Event> {
+        if self.framer.is_none() {
+            return self.feed(data);
+        }
+        let mut out = Vec::new();
+        // A line at a time, so that the notice of a cut comes right before its line.
+        for piece in data.split_inclusive(|&byte| byte == b'\n') {
+            let Some(framer) = &mut self.framer else {
+                break;
+            };
+            let cuts = framer.overflows();
+            let items = framer.feed(piece, &expects);
+            for _ in cuts..framer.overflows() {
+                self.notice(NoticeKind::Overflow, overflow_text(), None, &mut out);
+            }
+            for item in items {
+                self.framed(item, &mut out);
+            }
+        }
+        out
+    }
+
+    /// Gives up on the block being read, if it belongs to `id`: the rest of it is dropped.
+    pub fn cancel_block(&mut self, id: RequestId) {
+        if let Some(framer) = &mut self.framer
+            && framer.block().is_some_and(|(open, _)| open == id)
+        {
+            framer.cancel_block();
+        }
+    }
+
+    /// The block being read: its request, its announced size, and how many blocks have begun
+    /// (two blocks of one reply have different numbers).
+    #[must_use]
+    pub fn block(&self) -> Option<(RequestId, u64, u64)> {
+        let framer = self.framer.as_ref()?;
+        let (id, size) = framer.block()?;
+        Some((id, size, framer.blocks_begun()))
+    }
+
+    fn framed(&mut self, item: Item, out: &mut Vec<Event>) {
+        match item {
+            Item::Line(mut line) => {
+                if !self.carry.is_empty() {
+                    let mut whole = std::mem::take(&mut self.carry);
+                    whole.append(&mut line);
+                    line = whole;
+                }
+                self.received(line, out);
+            }
+            Item::Block(mut block) => {
+                self.drop_carry(out);
+                let Some((start, end)) = aborted_at(&block) else {
+                    out.push(Event::Block {
+                        block,
+                        aborted: false,
+                    });
+                    return;
+                };
+                // wire-format 3: the `#!` ended the reply inside the block, and what came after
+                // it is live log, read as content up to the byte count.
+                let after: Vec<u8> = block.content.drain(start..).collect();
+                out.push(Event::Block {
+                    block,
+                    aborted: true,
+                });
+                let (reply, rest) = after.split_at(end - start);
+                self.received(reply.to_vec(), out);
+                let mut lines = rest.split_inclusive(|&byte| byte == b'\n').peekable();
+                while let Some(line) = lines.next() {
+                    if lines.peek().is_none() && !line.ends_with(b"\n") {
+                        // Its end comes as the next line of the framer.
+                        self.carry = line.to_vec();
+                    } else {
+                        self.received(line.to_vec(), out);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A carried start of a line that did not get its end: torn.
+    fn drop_carry(&mut self, out: &mut Vec<Event>) {
+        if !self.carry.is_empty() {
+            let line = std::mem::take(&mut self.carry);
+            self.received(line, out);
+        }
     }
 
     /// Takes bytes of the device, or of the file.
@@ -292,6 +412,9 @@ impl Pipeline {
 
     /// The input ended: what is left.
     pub fn finish(&mut self) -> Vec<Event> {
+        if self.framer.is_some() {
+            return self.flush_tail();
+        }
         let mut out = match &mut self.file {
             Some(file) => {
                 let rest = file.decoder.finish();
@@ -314,6 +437,13 @@ impl Pipeline {
 
     fn flush_tail(&mut self) -> Vec<Event> {
         let mut out = Vec::new();
+        if let Some(framer) = &mut self.framer {
+            for item in framer.flush() {
+                self.framed(item, &mut out);
+            }
+            self.drop_carry(&mut out);
+            return out;
+        }
         if let Some(tail) = self.splitter.flush() {
             self.received(tail, &mut out);
         }
@@ -457,6 +587,33 @@ impl Pipeline {
     }
 }
 
+/// Where the `#!` that ended the reply inside a block is, if it did: the start of its line and
+/// the end (after its newline). It may follow content without a newline: the device writes it
+/// between two reads of the file.
+fn aborted_at(block: &Block) -> Option<(usize, usize)> {
+    if block.state != BlockState::NoEnd {
+        return None;
+    }
+    let marker = format!("#! {} ", block.id);
+    let content = &block.content;
+    let mut from = 0;
+    while let Some(found) = content.get(from..).and_then(|rest| {
+        rest.windows(marker.len())
+            .position(|w| w == marker.as_bytes())
+    }) {
+        let start = from + found;
+        let rest = content.get(start..)?;
+        let newline = rest.iter().position(|&byte| byte == b'\n')?;
+        let body = rest.get(..newline)?;
+        if matches!(Reply::parse(body), Some(Reply::End { id, code, .. }) if id == block.id && code != "ok")
+        {
+            return Some((start, start + newline + 1));
+        }
+        from = start + 1;
+    }
+    None
+}
+
 /// `HH:MM:SS.mmm `, the column of `stream --time`, with `D` for a digit.
 const PC_TIME: &[u8] = b"DD:DD:DD.DDD ";
 
@@ -535,4 +692,114 @@ fn describe(notice: continuity::Notice) -> Event {
 
 fn count_of(lines: u32) -> String {
     format!("{lines} line{}", if lines == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn expects_7(id: RequestId) -> bool {
+        id == RequestId::Number(7)
+    }
+
+    /// The events in words: blocks by name and state, lines as shown.
+    fn words(events: &[Event]) -> Vec<String> {
+        events
+            .iter()
+            .map(|event| match event {
+                Event::Line(line, _) => crate::render::line(line),
+                Event::Notice(_, text) => format!("-- {text}"),
+                Event::Block { block, aborted } => {
+                    format!("block {} {:?} {aborted}", block.name, block.state)
+                }
+            })
+            .collect()
+    }
+
+    fn fed(pipeline: &mut Pipeline, data: &[u8], cut: usize) -> Vec<Event> {
+        let mut events = Vec::new();
+        for piece in data.chunks(cut) {
+            events.extend(pipeline.feed_framed(piece, expects_7));
+        }
+        events
+    }
+
+    #[test]
+    fn the_live_lines_after_an_aborted_dump_are_lines_again() {
+        // The device read 17 bytes of the file, then the rotation removed it: the `#!`, and the
+        // live log after it, are read as content up to the 60 bytes announced.
+        let data = b"#BEGIN 7 log_001.txt 60\n0000:000003 00000\
+            #! 7 failed log rotated during dump\n\
+            0000:000008 0000000080 I T: x\n\
+            0000:000009 0000000090 I T: y\n";
+        for cut in [usize::MAX, 1, 7] {
+            let mut pipeline = Pipeline::console(None);
+            let events = fed(&mut pipeline, data, cut);
+            assert_eq!(
+                words(&events),
+                [
+                    "block log_001.txt NoEnd true",
+                    "#! 7 failed log rotated during dump",
+                    "0000:000008 0000000080 I T: x",
+                    "0000:000009 0000000090 I T: y",
+                ],
+                "cut {cut}"
+            );
+            let Event::Block { block, .. } = &events[0] else {
+                panic!("a block first");
+            };
+            assert_eq!(block.content, b"0000:000003 00000", "the file's part only");
+            // Counted as the lines they are: no gap in the sequence, two log lines, one reply.
+            assert!(
+                pipeline
+                    .summary()
+                    .starts_with("3 lines, 2 log, 0 esp-idf, 0 raw")
+            );
+        }
+    }
+
+    #[test]
+    fn a_block_without_end_and_without_a_reason_stays_what_it_is() {
+        let data = b"#BEGIN 7 ram 4\nabcd0000:000001 0000000010 I T: x\n";
+        let mut pipeline = Pipeline::console(None);
+        let events = fed(&mut pipeline, data, usize::MAX);
+        assert_eq!(
+            words(&events),
+            ["block ram NoEnd false", "0000:000001 0000000010 I T: x"]
+        );
+    }
+
+    #[test]
+    fn the_end_of_an_ok_is_not_a_reason() {
+        // `#. 7 ok` inside the content is file content, and `#! 8` is not ours.
+        let data = b"#BEGIN 7 ram 25\n#. 7 ok\n#! 8 failed x\nab\nzz\n";
+        let mut pipeline = Pipeline::console(None);
+        let events = fed(&mut pipeline, data, usize::MAX);
+        assert_eq!(words(&events), ["block ram NoEnd false", "zz"]);
+    }
+
+    #[test]
+    fn a_dropped_port_loses_the_block_and_its_carried_line() {
+        let data = b"#BEGIN 7 ram 50\n#! 7 failed x\n0000:000008 00000";
+        let mut pipeline = Pipeline::console(None);
+        let mut events = fed(&mut pipeline, data, usize::MAX);
+        events.extend(pipeline.disconnected("lost".to_owned()));
+        assert_eq!(words(&events), ["block ram Lost false", "-- lost"]);
+    }
+
+    #[test]
+    fn a_block_is_not_read_for_nobody() {
+        let mut pipeline = Pipeline::console(None);
+        let events = fed(&mut pipeline, b"#BEGIN 3 ram 0\n#END 3 00000000\n", 1);
+        assert_eq!(words(&events), ["#BEGIN 3 ram 0", "#END 3 00000000"]);
+    }
+
+    #[test]
+    fn without_a_framer_blocks_are_lines() {
+        let mut pipeline = Pipeline::default();
+        let events = pipeline.feed_framed(b"#BEGIN 7 ram 0\n", expects_7);
+        assert_eq!(words(&events), ["#BEGIN 7 ram 0"]);
+    }
 }

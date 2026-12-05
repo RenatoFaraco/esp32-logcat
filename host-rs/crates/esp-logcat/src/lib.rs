@@ -4,6 +4,7 @@
 //! ([`pipeline`]), filtered ([`filter`]) and turned into text ([`render`]). Nothing here prints;
 //! `stream` and the TUI are consumers.
 
+pub mod console;
 pub mod filter;
 pub mod pipeline;
 pub mod render;
