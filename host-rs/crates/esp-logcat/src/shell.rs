@@ -93,9 +93,13 @@ impl Interrupt {
     }
 }
 
-/// The request was abandoned by Ctrl+C.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Interrupted;
+/// The request was abandoned by Ctrl+C. `reply` is what had arrived: a `log dump` cut short
+/// still has its good blocks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Interrupted {
+    /// The request, failed as "interrupted", with the blocks read before.
+    pub reply: Box<Reply>,
+}
 
 /// What the reader and the requests share.
 struct State {
@@ -234,13 +238,28 @@ impl Shell {
             .chars()
             .map(|char| if char.is_ascii() { char } else { '?' })
             .collect();
+        // Ctrl+C from here on abandons this request, also before it is sent.
+        interrupt.hit.store(false, Ordering::SeqCst);
+        interrupt.waiting.store(true, Ordering::SeqCst);
+        let reply = self.exchange(&command, interrupt);
+        interrupt.waiting.store(false, Ordering::SeqCst);
+        reply
+    }
+
+    fn exchange(&self, command: &str, interrupt: &Interrupt) -> Result<Reply, Interrupted> {
         if !self.shared.lock().connected {
             // After a reboot the native port enumerates again: wait for it like at the start.
-            let _ = self.wait_connected(CONNECT_TIMEOUT);
+            self.wait_connected_unless(CONNECT_TIMEOUT, interrupt);
+        }
+        if interrupt.hit.swap(false, Ordering::SeqCst) {
+            let reply = Reply::failed(0, command, "interrupted");
+            return Err(Interrupted {
+                reply: Box::new(reply),
+            });
         }
         let now = self.shared.now();
-        let Some(id) = self.shared.lock().exchange.start(&command, now) else {
-            return Ok(Reply::failed(0, &command, "every request id is in use"));
+        let Some(id) = self.shared.lock().exchange.start(command, now) else {
+            return Ok(Reply::failed(0, command, "every request id is in use"));
         };
         if let Err(error) = self.writer.send(format!("{id} {command}\n").as_bytes()) {
             let why = match error.kind() {
@@ -256,11 +275,25 @@ impl Shell {
             }
             // Otherwise the reader ended it first (a restart, a disconnection): it is done.
         }
-        interrupt.hit.store(false, Ordering::SeqCst);
-        interrupt.waiting.store(true, Ordering::SeqCst);
-        let reply = self.wait(id, &command, interrupt);
-        interrupt.waiting.store(false, Ordering::SeqCst);
-        reply
+        self.wait(id, command, interrupt)
+    }
+
+    /// [`Shell::wait_connected`] that Ctrl+C also ends.
+    fn wait_connected_unless(&self, time: Duration, interrupt: &Interrupt) {
+        let deadline = Instant::now() + time;
+        let mut state = self.shared.lock();
+        while !state.connected && state.ended.is_none() && !interrupt.hit.load(Ordering::SeqCst) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            state = self
+                .shared
+                .changed
+                .wait_timeout(state, left.min(TICK))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 
     fn wait(&self, id: u16, command: &str, interrupt: &Interrupt) -> Result<Reply, Interrupted> {
@@ -276,8 +309,11 @@ impl Shell {
             }
             if interrupt.hit.swap(false, Ordering::SeqCst) {
                 abandon(&mut state, id, "interrupted", now);
-                state.done.remove(&id);
-                return Err(Interrupted);
+                let reply = state.done.remove(&id);
+                let reply = reply.unwrap_or_else(|| Reply::failed(id, command, "interrupted"));
+                return Err(Interrupted {
+                    reply: Box::new(reply),
+                });
             }
             if let Some(ended) = state.ended.clone() {
                 let why = format!("the reader stopped: {ended}");
@@ -619,7 +655,7 @@ pub fn run_prompt(
         match handle(shell, &command, printer, interrupt) {
             Ok(Handled::Quit) => break,
             Ok(Handled::Code(result)) => code = code.max(result),
-            Err(Interrupted) => {
+            Err(Interrupted { .. }) => {
                 let mut printer = printer.lock().unwrap_or_else(PoisonError::into_inner);
                 printer.err(&text("interrupted", DIM));
                 continue;

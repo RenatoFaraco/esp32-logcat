@@ -17,7 +17,7 @@ use logcat_wire::continuity::{self, Continuity, Counters, RestartCause};
 use logcat_wire::encoding::Decoder;
 use logcat_wire::fifo::Fifo;
 use logcat_wire::frame::{Block, BlockState, Framer, Item};
-use logcat_wire::line::{Line, classify_with};
+use logcat_wire::line::{Line, MAX_LINE, classify_with};
 use logcat_wire::reply::{Reply, RequestId};
 use logcat_wire::session::{
     self, HEADER, Record, Timestamp, read_record, write_line, write_notice,
@@ -329,6 +329,11 @@ impl Pipeline {
                     let mut whole = std::mem::take(&mut self.carry);
                     whole.append(&mut line);
                     line = whole;
+                    // What the splitter would have kept of the whole line.
+                    if line.strip_suffix(b"\n").unwrap_or(&line).len() > MAX_PENDING {
+                        line.truncate(MAX_PENDING);
+                        self.notice(NoticeKind::Overflow, overflow_text(), None, out);
+                    }
                 }
                 self.received(line, out);
             }
@@ -348,17 +353,21 @@ impl Pipeline {
                     block,
                     aborted: true,
                 });
-                let (reply, rest) = after.split_at(end - start);
+                let (reply, rest) = after.split_at(end.saturating_sub(start).min(after.len()));
                 self.received(reply.to_vec(), out);
-                let mut lines = rest.split_inclusive(|&byte| byte == b'\n').peekable();
-                while let Some(line) = lines.next() {
-                    if lines.peek().is_none() && !line.ends_with(b"\n") {
-                        // Its end comes as the next line of the framer.
-                        self.carry = line.to_vec();
-                    } else {
-                        self.received(line.to_vec(), out);
+                // Split as live lines are, with their cap.
+                for piece in rest.split_inclusive(|&byte| byte == b'\n') {
+                    let cuts = self.splitter.overflows();
+                    let lines = self.splitter.feed(piece);
+                    for _ in cuts..self.splitter.overflows() {
+                        self.notice(NoticeKind::Overflow, overflow_text(), None, out);
+                    }
+                    for line in lines {
+                        self.received(line, out);
                     }
                 }
+                // Its end comes as the next line of the framer.
+                self.carry = self.splitter.flush().unwrap_or_default();
             }
         }
     }
@@ -590,26 +599,40 @@ impl Pipeline {
 /// Where the `#!` that ended the reply inside a block is, if it did: the start of its line and
 /// the end (after its newline). It may follow content without a newline: the device writes it
 /// between two reads of the file.
+///
+/// The device writes it last, and only live log follows: the search goes from the end, and
+/// tries a few candidates only, so a file that happens to hold `#! <id> ` earlier is not taken
+/// for it, and no content makes the search slow. A candidate is a whole reply line: a newline
+/// within [`MAX_LINE`] bytes, and the error of this request.
 fn aborted_at(block: &Block) -> Option<(usize, usize)> {
+    /// Candidates looked at, from the end.
+    const TRIES: usize = 8;
     if block.state != BlockState::NoEnd {
         return None;
     }
     let marker = format!("#! {} ", block.id);
+    let marker = marker.as_bytes();
     let content = &block.content;
-    let mut from = 0;
-    while let Some(found) = content.get(from..).and_then(|rest| {
-        rest.windows(marker.len())
-            .position(|w| w == marker.as_bytes())
-    }) {
-        let start = from + found;
+    let candidates = content
+        .windows(marker.len())
+        .enumerate()
+        .rev()
+        .filter(|(_, window)| *window == marker)
+        .take(TRIES);
+    for (start, _) in candidates {
         let rest = content.get(start..)?;
-        let newline = rest.iter().position(|&byte| byte == b'\n')?;
+        let Some(newline) = rest
+            .iter()
+            .take(MAX_LINE + 1)
+            .position(|&byte| byte == b'\n')
+        else {
+            continue;
+        };
         let body = rest.get(..newline)?;
         if matches!(Reply::parse(body), Some(Reply::End { id, code, .. }) if id == block.id && code != "ok")
         {
             return Some((start, start + newline + 1));
         }
-        from = start + 1;
     }
     None
 }
@@ -794,6 +817,49 @@ mod tests {
         let mut pipeline = Pipeline::console(None);
         let events = fed(&mut pipeline, b"#BEGIN 3 ram 0\n#END 3 00000000\n", 1);
         assert_eq!(words(&events), ["#BEGIN 3 ram 0", "#END 3 00000000"]);
+    }
+
+    #[test]
+    fn a_reason_quoted_in_the_file_is_not_the_device_s() {
+        // The file logged the text of an error; the device's own `#!` is the last one.
+        let data = b"#BEGIN 7 f 73\n0000:000001 0000000010 I APP: got #! 7 failed x\n\
+            0000:#! 7 failed real\nab\nzz\n";
+        let mut pipeline = Pipeline::console(None);
+        let events = fed(&mut pipeline, data, usize::MAX);
+        assert_eq!(
+            words(&events),
+            ["block f NoEnd true", "#! 7 failed real", "ab", "zz"]
+        );
+    }
+
+    #[test]
+    fn a_long_line_after_the_reason_is_cut_as_live_lines_are() {
+        // 14 + 2985 + 1 bytes: the long line ends inside the count.
+        let mut data = b"#BEGIN 7 f 3000\n#! 7 failed x\n".to_vec();
+        data.extend(std::iter::repeat_n(b'a', 2985));
+        data.extend(b"\nzz\n");
+        let mut pipeline = Pipeline::console(None);
+        let events = fed(&mut pipeline, &data, usize::MAX);
+        let shown = words(&events);
+        assert_eq!(shown[0], "block f NoEnd true");
+        assert_eq!(shown[1], "#! 7 failed x");
+        assert!(shown[2].starts_with("-- over 1024 bytes"), "{shown:?}");
+        assert_eq!(shown[3].len(), MAX_PENDING);
+        assert_eq!(shown[4], "zz");
+        assert_eq!(shown.len(), 5, "{shown:?}");
+    }
+
+    #[test]
+    fn no_content_makes_the_search_slow() {
+        let size = 4 * 1024 * 1024;
+        let mut data = format!("#BEGIN 7 f {size}\n").into_bytes();
+        data.extend(b"#! 7 a".iter().copied().cycle().take(size));
+        data.extend(b"x\n");
+        let mut pipeline = Pipeline::console(None);
+        let start = std::time::Instant::now();
+        let events = fed(&mut pipeline, &data, usize::MAX);
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        assert!(matches!(events[0], Event::Block { aborted: false, .. }));
     }
 
     #[test]

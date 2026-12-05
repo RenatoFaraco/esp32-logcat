@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 use std::io::Cursor;
+use std::sync::atomic::AtomicBool;
 
 use logcat_serial::{Bus, Link, Options, PortInfo};
 use logcat_wire::crc::crc32;
@@ -294,26 +295,126 @@ fn lines_from_a_pipe() {
     assert_eq!(lines.len(), 2 + HELP.lines().count());
 }
 
+/// Presses Ctrl+C as soon as a request waits.
+fn press_ctrl_c(interrupt: &Arc<Interrupt>) -> thread::JoinHandle<()> {
+    let interrupt = Arc::clone(interrupt);
+    thread::spawn(move || {
+        while !interrupt.hit() {
+            thread::sleep(Duration::from_millis(10));
+        }
+    })
+}
+
 #[test]
 fn ctrl_c_abandons_the_request_waiting() {
-    let fake = Fake::new(b"", silent);
+    // The first request gets no answer; the next ones are answered.
+    let answered = Arc::new(AtomicBool::new(false));
+    let fake = {
+        let answered = Arc::clone(&answered);
+        Fake::new(b"", move |id, command| {
+            if answered.swap(true, Ordering::SeqCst) {
+                ok(id, command)
+            } else {
+                Vec::new()
+            }
+        })
+    };
     let shell = shell(&fake, &[], None);
     let interrupt = Arc::new(Interrupt::default());
     assert!(!interrupt.hit(), "nothing waits yet");
+    // Ctrl+C once the request is written: the device got it, its answer does not come.
     let pressing = {
         let interrupt = Arc::clone(&interrupt);
+        let fake = fake.clone();
         thread::spawn(move || {
+            while fake.written().is_empty() {
+                thread::sleep(Duration::from_millis(10));
+            }
             while !interrupt.hit() {
                 thread::sleep(Duration::from_millis(10));
             }
         })
     };
     let start = Instant::now();
-    assert_eq!(shell.request("info", &interrupt), Err(Interrupted));
+    let interrupted = shell.request("info", &interrupt).unwrap_err();
     assert!(start.elapsed() < Duration::from_secs(1));
     pressing.join().unwrap();
-    // The next request works, with the next id.
-    assert!(!interrupt.hit());
+    assert!(!interrupted.reply.ok());
+    assert!(!interrupt.hit(), "nothing waits any more");
+    let reply = shell.request("info", &interrupt).unwrap();
+    assert!(reply.ok());
+    assert_eq!(reply.id, 8);
+    assert_eq!(fake.written(), ["7 info\n", "8 info\n"]);
+}
+
+/// A port that never opens.
+struct Absent;
+
+impl Bus for Absent {
+    type Link = Fake;
+
+    fn ports(&mut self) -> Vec<PortInfo> {
+        Vec::new()
+    }
+
+    fn open(&mut self, _: &str, _: u32) -> io::Result<Fake> {
+        Err(io::ErrorKind::NotFound.into())
+    }
+}
+
+#[test]
+fn ctrl_c_also_ends_the_wait_for_the_port() {
+    let stop = Stop::default();
+    let options = Options {
+        port: "COM6".to_owned(),
+        baud: 115_200,
+        reset: false,
+    };
+    let transport = Transport::start(Absent, options, stop.clone()).unwrap();
+    let exchange = Exchange::new(RequestIds::starting_at(7));
+    let shell = Shell::start(transport, stop, exchange, Filter::default(), None).unwrap();
+    let interrupt = Arc::new(Interrupt::default());
+    let pressing = press_ctrl_c(&interrupt);
+    let start = Instant::now();
+    let interrupted = shell.request("info", &interrupt).unwrap_err();
+    assert!(start.elapsed() < CONNECT_TIMEOUT / 2, "not the whole wait");
+    pressing.join().unwrap();
+    assert!(!interrupted.reply.ok());
+}
+
+#[test]
+fn a_dump_cut_by_ctrl_c_keeps_its_good_blocks() {
+    let content = b"0000:000001 0000000010 I APP: a\n";
+    let fake = Fake::new(b"", move |id, _| {
+        let crc = crc32(0, content);
+        let mut out = format!("#BEGIN {id} log_000.txt {}\n", content.len()).into_bytes();
+        out.extend_from_slice(content);
+        out.extend(format!("#END {id} {crc:08x}\n#BEGIN {id} log_001.txt 999\n0000").into_bytes());
+        out
+    });
+    let shell = shell(&fake, &[], None);
+    let interrupt = Arc::new(Interrupt::default());
+    // Ctrl+C once the first block has arrived.
+    let pressing = {
+        let interrupt = Arc::clone(&interrupt);
+        let shared = Arc::clone(&shell.shared);
+        thread::spawn(move || {
+            // The second block has begun: the first is whole.
+            while !matches!(shared.lock().pipeline.block(), Some((_, _, 2..))) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            while !interrupt.hit() {
+                thread::sleep(Duration::from_millis(10));
+            }
+        })
+    };
+    let interrupted = shell.request("log dump", &interrupt).unwrap_err();
+    pressing.join().unwrap();
+    let blocks = &interrupted.reply.blocks;
+    assert_eq!(blocks.len(), 1, "the block being read is lost");
+    assert_eq!(blocks[0].block.name, "log_000.txt");
+    assert_eq!(blocks[0].problem, None);
+    assert_eq!(blocks[0].block.content, content);
 }
 
 #[test]

@@ -4,7 +4,8 @@ use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
 
 use anstream::AutoStream;
 use clap::error::ErrorKind;
@@ -382,12 +383,15 @@ fn shell(args: ShellArgs) -> io::Result<ExitCode> {
         .map_err(io::Error::other)?;
     }
     let mut editor = None;
+    let mut printing = None;
     let printer: SharedPrinter = if interactive {
         let mut prompt = rustyline::DefaultEditor::new().map_err(io::Error::other)?;
         let colors = colors_on_stdout();
         let printer = prompt.create_external_printer().map_err(io::Error::other)?;
+        let (printer, thread) = PromptPrinter::start(printer, colors)?;
         editor = Some(prompt);
-        Arc::new(Mutex::new(PromptPrinter { printer, colors }))
+        printing = Some(thread);
+        Arc::new(Mutex::new(printer))
     } else {
         Arc::new(Mutex::new(TerminalPrinter::new()))
     };
@@ -422,6 +426,11 @@ fn shell(args: ShellArgs) -> io::Result<ExitCode> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .err(&summary);
+    }
+    // The reader has stopped: this was the last owner of the printer. Its queue goes out.
+    drop(printer);
+    if let Some(printing) = printing {
+        let _ = printing.join();
     }
     Ok(ExitCode::from(code))
 }
@@ -482,8 +491,10 @@ fn dump_files(args: DumpArgs) -> io::Result<ExitCode> {
         ));
         return Ok(ExitCode::FAILURE);
     }
-    let Ok(reply) = shell.request("log dump", &interrupt) else {
-        return Ok(ExitCode::from(u8::try_from(INTERRUPTED).unwrap_or(1)));
+    // Cut by Ctrl+C, the blocks that arrived whole are still saved.
+    let (reply, interrupted) = match shell.request("log dump", &interrupt) {
+        Ok(reply) => (reply, false),
+        Err(shell::Interrupted { reply }) => (*reply, true),
     };
     drop(shell); // the port is closed before the disk is written
     let dim = |text: String| {
@@ -526,6 +537,9 @@ fn dump_files(args: DumpArgs) -> io::Result<ExitCode> {
         format!("{files} files, {bytes} bytes in {shown}")
     };
     printer.out(&dim(summary));
+    if interrupted {
+        return Ok(ExitCode::from(u8::try_from(INTERRUPTED).unwrap_or(1)));
+    }
     Ok(if complete {
         ExitCode::SUCCESS
     } else {
@@ -578,24 +592,42 @@ impl Printer for TerminalPrinter {
     }
 }
 
-/// Prints above the line being typed at the prompt.
-struct PromptPrinter<P> {
-    printer: P,
+/// Prints above the line being typed at the prompt. rustyline's printer may wait until the
+/// prompt takes the line, so a thread of its own calls it: whoever prints only queues, and
+/// never waits for the terminal while it holds the shell's printer.
+struct PromptPrinter {
+    lines: mpsc::Sender<String>,
     colors: bool,
 }
 
-impl<P: rustyline::ExternalPrinter + Send> PromptPrinter<P> {
-    fn print(&mut self, line: &Styled) {
+impl PromptPrinter {
+    /// The printer, and its thread: it ends when the printer is dropped, after the last line.
+    fn start(
+        mut printer: impl rustyline::ExternalPrinter + Send + 'static,
+        colors: bool,
+    ) -> io::Result<(Self, thread::JoinHandle<()>)> {
+        let (lines, queue) = mpsc::channel::<String>();
+        let thread = thread::Builder::new()
+            .name("prompt printer".to_owned())
+            .spawn(move || {
+                for line in queue {
+                    let _ = printer.print(line);
+                }
+            })?;
+        Ok((Self { lines, colors }, thread))
+    }
+
+    fn print(&self, line: &Styled) {
         let text = if self.colors {
             line.ansi()
         } else {
             line.plain()
         };
-        let _ = self.printer.print(format!("{text}\n"));
+        let _ = self.lines.send(format!("{text}\n"));
     }
 }
 
-impl<P: rustyline::ExternalPrinter + Send> Printer for PromptPrinter<P> {
+impl Printer for PromptPrinter {
     fn out(&mut self, line: &Styled) {
         self.print(line);
     }

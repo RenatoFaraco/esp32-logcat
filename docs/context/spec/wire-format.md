@@ -227,10 +227,13 @@ Respostas que carregam linhas de log inteiras (`log tail`, `log dump`):
   host descarta o bloco inteiro; nada vai para o disco antes do `#END` conferido.
 - O host em Rust ainda procura, num bloco sem `#END`, a linha `#! <id> <código> [texto]` do
   próprio pedido, onde quer que comece (o dispositivo a escreve logo depois do último pedaço
-  lido, sem `\n` antes). Achou: a resposta termina com esse erro, e o que veio depois dela
-  (log ao vivo) volta a ser linha, inclusive a que a contagem cortou ao meio. Um falso positivo
-  exige o conteúdo do arquivo conter `#! <id> ` com o id deste pedido e um código que não é
-  `ok`; nesse caso o bloco seria descartado de qualquer jeito, só a mensagem muda.
+  lido, sem `\n` antes). Vale a **última** ocorrência que forma uma linha de resposta inteira
+  (`\n` em até 170 bytes, código que não é `ok`), entre as poucas mais perto do fim: depois
+  do `#!` verdadeiro só vem log ao vivo. Achou: a resposta termina com esse erro, e o que veio
+  depois dela volta a ser linha, cortada em 1024 bytes como no stream, inclusive a que a
+  contagem partiu ao meio. Um falso positivo exige o arquivo conter `#! <id> ` com o id deste
+  pedido depois do ponto em que o dump parou; o bloco seria descartado de qualquer jeito, só a
+  mensagem muda.
 
 ## 4. Arquivo de sessão do host
 

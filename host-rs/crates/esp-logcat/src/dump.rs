@@ -88,7 +88,11 @@ pub fn save(reply: &Reply, dir: &Path) -> io::Result<Vec<Saved>> {
         }
         names.push(folded);
         if saved.iter().all(|done| !matches!(done, Saved::Written(..))) {
-            fs::create_dir_all(dir)?;
+            // The parents may exist; the directory itself is new, or this is not a new dump.
+            if let Some(parent) = dir.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+                fs::create_dir_all(parent)?;
+            }
+            fs::create_dir(dir)?;
         }
         let path = dir.join(name);
         let mut file = OpenOptions::new()
@@ -211,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn an_existing_file_is_not_written_over() {
+    fn an_existing_directory_is_not_written_into() {
         let reply = dumped(&[("log_000.txt", b"new\n", true)]);
         let dir = scratch("exists");
         fs::create_dir_all(&dir).unwrap();

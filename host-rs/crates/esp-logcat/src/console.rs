@@ -39,6 +39,8 @@ const MAX_ID: u16 = 9999;
 const ROM_BANNER: &str = "ESP-ROM:";
 /// Commands whose reply carries blocks: their JSON always has "blocks", empty or not.
 const BLOCK_COMMANDS: [&str; 2] = ["log tail", "log dump"];
+/// The blocks of one reply, at most: the flash of the boards is 4 MiB.
+const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
 /// Why a block aborted by the device is not used.
 const ABORTED: &str = "aborted by the device";
 
@@ -422,6 +424,23 @@ impl Exchange {
         let added = ReplyBlock::new(block.clone(), aborted);
         let problem = added.problem.clone();
         pending.reply.blocks.push(added);
+        let total: usize = pending
+            .reply
+            .blocks
+            .iter()
+            .map(|block| block.block.content.len())
+            .sum();
+        if total > MAX_REPLY_BYTES {
+            // The flash is a few MiB: a device that sends more is broken, and memory is not.
+            let Some(pending) = self.pending.remove(&id) else {
+                return (Vec::new(), false);
+            };
+            let failure = format!(
+                "reply too large: over {} MiB of blocks",
+                MAX_REPLY_BYTES >> 20
+            );
+            return (vec![finish(pending, now, failure)], false);
+        }
         if aborted {
             // Its `#!` comes next, and ends the reply with the device's reason.
             return (Vec::new(), false);
@@ -750,6 +769,31 @@ mod tests {
         exchange.touch(7, ms(1500), ms(2500));
         assert!(exchange.expire(ms(2499)).is_empty());
         assert_eq!(exchange.expire(ms(2500)).len(), 1);
+    }
+
+    #[test]
+    fn a_reply_with_too_many_blocks_fails() {
+        let mut exchange = Exchange::new(RequestIds::starting_at(7));
+        exchange.start("log dump", ms(0));
+        let block = |size: usize| Block {
+            id: RequestId::Number(7),
+            name: "f".to_owned(),
+            size: size as u64,
+            content: vec![b'a'; size],
+            crc32: Some(0), // the state says it is good
+            state: BlockState::Good,
+        };
+        let event = |size| Event::Block {
+            block: block(size),
+            aborted: false,
+        };
+        for _ in 0..4 {
+            assert!(exchange.observe(&event(16 << 20), ms(1)).0.is_empty());
+        }
+        let (done, _) = exchange.observe(&event(1), ms(2));
+        assert_eq!(done[0].failure, "reply too large: over 64 MiB of blocks");
+        // What comes after is no longer this reply's.
+        assert!(!exchange.expects(RequestId::Number(7)));
     }
 
     #[test]

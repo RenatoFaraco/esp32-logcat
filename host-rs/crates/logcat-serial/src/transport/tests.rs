@@ -62,25 +62,42 @@ impl Fake {
         self.run_writing(port, reset, &[]).0
     }
 
-    /// Runs with `writes` waiting from the start: the events, and the result of each write.
+    /// Runs with `writes` waiting from the start, for the first connection: the events, and the
+    /// result of each write.
     fn run_writing(
         &self,
         port: &str,
         reset: bool,
         writes: &[&str],
     ) -> (Vec<Event>, Vec<io::Result<()>>) {
+        let writes: Vec<_> = writes.iter().map(|data| (*data, 1, QUEUED)).collect();
+        self.run_writes(port, reset, &writes)
+    }
+
+    /// Runs with `writes` (data, connection, state) waiting from the start.
+    fn run_writes(
+        &self,
+        port: &str,
+        reset: bool,
+        writes: &[(&str, u64, u8)],
+    ) -> (Vec<Event>, Vec<io::Result<()>>) {
         let (out, events) = sync_channel(QUEUE);
         let (queue, pending) = sync_channel(WRITES);
         let results: Vec<_> = writes
             .iter()
-            .map(|data| {
+            .map(|(data, generation, state)| {
                 let (done, result) = sync_channel(1);
-                let data = data.as_bytes().to_vec();
-                queue.try_send(Pending { data, done }).unwrap();
+                let pending = Pending {
+                    data: data.as_bytes().to_vec(),
+                    done,
+                    generation: *generation,
+                    state: Arc::new(AtomicU8::new(*state)),
+                };
+                queue.try_send(pending).unwrap();
                 result
             })
             .collect();
-        let connected = Arc::new(AtomicBool::new(false));
+        let generation = Arc::new(AtomicU64::new(0));
         let reader = Reader {
             bus: self.clone(),
             options: Options {
@@ -93,11 +110,16 @@ impl Fake {
             stop: self.stop.clone(),
             out,
             writes: pending,
-            connected: Arc::clone(&connected),
+            generation: Arc::clone(&generation),
+            connections: 0,
         };
         reader.run();
         assert_eq!(self.with(|state| state.open_links), 0, "a port left open");
-        assert!(!connected.load(Ordering::SeqCst), "a port left marked open");
+        assert_eq!(
+            generation.load(Ordering::SeqCst),
+            0,
+            "a port left marked open"
+        );
         let results = results
             .into_iter()
             .map(|result| result.try_recv().unwrap_or_else(|_| Err(not_connected())))
@@ -622,7 +644,7 @@ fn a_writer_without_a_port_is_refused_at_once() {
     let (queue, _pending) = sync_channel(WRITES);
     let writer = Writer {
         queue,
-        connected: Arc::new(AtomicBool::new(false)),
+        generation: Arc::new(AtomicU64::new(0)),
     };
     let start = Instant::now();
     let error = writer
@@ -650,7 +672,7 @@ fn a_writer_of_a_dropped_transport_is_refused() {
     .unwrap();
     let writer = transport.writer();
     drop(transport);
-    writer.connected.store(true, Ordering::SeqCst); // as if the flag were read before the end
+    writer.generation.store(1, Ordering::SeqCst); // as if it were read before the end
     let error = writer
         .send(
             b"1 info
@@ -658,4 +680,37 @@ fn a_writer_of_a_dropped_transport_is_refused() {
         )
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::NotConnected);
+}
+
+#[test]
+fn a_write_for_a_lost_connection_is_not_written_to_the_next() {
+    let fake = Fake::new(&[native("COM6", MAC)]);
+    fake.reads("COM6", vec![bytes("a")]);
+    // Queued while the first connection was open; this run's first connection is number 1.
+    let (_, results) =
+        fake.run_writes("COM6", false, &[("old\n", 0, QUEUED), ("new\n", 1, QUEUED)]);
+    assert_eq!(
+        results[0].as_ref().unwrap_err().kind(),
+        io::ErrorKind::NotConnected
+    );
+    assert!(results[1].is_ok());
+    assert_eq!(
+        fake.with(|state| state.written.clone()),
+        [b"new\n".to_vec()]
+    );
+}
+
+#[test]
+fn an_abandoned_write_never_reaches_the_device() {
+    let fake = Fake::new(&[native("COM6", MAC)]);
+    fake.reads("COM6", vec![bytes("a")]);
+    fake.run_writes(
+        "COM6",
+        false,
+        &[("late\n", 1, ABANDONED), ("next\n", 1, QUEUED)],
+    );
+    assert_eq!(
+        fake.with(|state| state.written.clone()),
+        [b"next\n".to_vec()]
+    );
 }
