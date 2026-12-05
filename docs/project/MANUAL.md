@@ -4,9 +4,8 @@
 > PC com `esp-logcat`. Como o sistema funciona por dentro: `ARCHITECTURE.md`. Fatos da placa e
 > armadilhas de USB: `hardware.md`.
 
-As imagens do terminal deste manual são **saídas reais da placa**: sessões gravadas com
-`scripts/record_session.py` e desenhadas pelo mesmo código do `esp-logcat stream`
-(`scripts/manual_screenshots.py`, ver [o fim do manual](#como-as-imagens-foram-feitas)).
+As imagens do terminal deste manual são **saídas reais da placa**: sessões gravadas e
+desenhadas pelo código da ferramenta (ver [o fim do manual](#como-as-imagens-foram-feitas)).
 
 > English version: [MANUAL.en.md](MANUAL.en.md)
 
@@ -16,27 +15,14 @@ Com o firmware gravado e a placa ligada pela USB-C da porta nativa, abra um term
 (**PowerShell** ou **Prompt de Comando**, o `cmd`; no VS Code: menu *Terminal → New Terminal*)
 e digite:
 
-**PowerShell**
-
 ```powershell
-cd C:\dev\esp32-logcat
-host\.venv\Scripts\Activate.ps1
 esp-logcat ports
 esp-logcat stream --reset
 ```
 
-**Prompt de Comando (cmd)**
-
-```bat
-cd /d C:\dev\esp32-logcat
-host\.venv\Scripts\activate.bat
-esp-logcat ports
-esp-logcat stream --reset
-```
-
-`Ctrl+C` encerra. Os comandos do `esp-logcat` são os mesmos nos dois terminais; o que muda
-é só a ativação do ambiente (2ª linha) e alguns truques de pipe (seção 4). Primeira vez na
-máquina, sem o ambiente criado ou sem firmware gravado: seção 1.
+`Ctrl+C` encerra. Os comandos do `esp-logcat` são os mesmos nos dois terminais; só alguns
+truques de pipe mudam (seção 4). Primeira vez na máquina, sem a ferramenta instalada ou sem
+firmware gravado: seção 1.
 
 ## Sumário
 
@@ -57,37 +43,57 @@ máquina, sem o ambiente criado ou sem firmware gravado: seção 1.
 ### 1.1 O que você precisa
 
 - Placa ESP32-C3 com as duas USB-C (a usada aqui: `hardware.md`).
-- Windows com o ESP-IDF 6.1.1 (instalado pelo EIM) e Python 3.12. Os comandos funcionam no
-  **PowerShell** e no **Prompt de Comando (cmd)**, a partir da raiz do repositório
-  (`C:\dev\esp32-logcat`); onde os dois diferem, o manual mostra as duas formas.
+- Windows com o ESP-IDF 6.1.1 (instalado pelo EIM), só para gravar o firmware. O
+  `esp-logcat` é um programa só: não precisa de Python nem de outra instalação. Os comandos
+  funcionam no **PowerShell** e no **Prompt de Comando (cmd)**; onde os dois diferem, o manual
+  mostra as duas formas.
 - **Um cabo na USB-C da porta nativa (USB-Serial-JTAG)**, ligado **direto numa porta do PC**,
   sem hub: atrás de hub, um reset pelo pino EN às vezes faz o Windows perder a porta
   (`hardware.md`, item 5). A outra USB-C (ponte CH340K) é opcional: é o console completo.
 
 ### 1.2 Instalar a ferramenta do PC (uma vez)
 
+Baixe o pacote do seu sistema na
+[página da última versão](https://github.com/RenatoFaraco/esp32-logcat/releases/latest):
+
+| Sistema | Pacote |
+|---------|--------|
+| Windows (x64) | `esp-logcat-<versão>-x86_64-pc-windows-msvc.zip` |
+| Linux (x64) | `esp-logcat-<versão>-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS (Apple silicon) | `esp-logcat-<versão>-aarch64-apple-darwin.tar.gz` |
+
+O `SHA256SUMS` da mesma página confere o download (`Get-FileHash arquivo.zip` no PowerShell).
+
+**Windows.** Extraia o `.zip` numa pasta sua e ponha essa pasta no PATH do seu usuário. Uma
+vez só, no PowerShell, na pasta onde o `.zip` foi baixado:
+
 ```powershell
-cd host
-py -3.12 -m venv .venv
-.venv\Scripts\python -m pip install -e ".[dev]"
-cd ..
+Expand-Archive esp-logcat-*-x86_64-pc-windows-msvc.zip C:\tools
+Get-Item C:\tools\esp-logcat-*-x86_64-pc-windows-msvc | Rename-Item -NewName esp-logcat
+$path = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", "$path;C:\tools\esp-logcat", "User")
 ```
 
-(No cmd, os mesmos comandos funcionam; troque `cd ..` por `cd /d C:\dev\esp32-logcat`.)
+Abra um **terminal novo** (o PATH só vale nos terminais abertos depois) e confira:
+`esp-logcat --version`. Sem o PATH, use o caminho completo:
+`C:\tools\esp-logcat\esp-logcat.exe stream`.
 
-Isso cria o comando `host\.venv\Scripts\esp-logcat.exe`. Para não digitar o caminho, **ative o
-ambiente** em cada terminal que abrir e use só `esp-logcat`, como no resto deste manual:
+**Linux e macOS.** `tar xzf esp-logcat-*.tar.gz` e copie o `esp-logcat` para uma pasta do PATH
+(`~/.local/bin`, por exemplo). No Linux, a porta serial exige que o seu usuário esteja no
+grupo `dialout` (`sudo usermod -aG dialout $USER`, e entre de novo na sessão). No macOS, o
+binário não é assinado: na primeira vez, libere-o com
+`xattr -d com.apple.quarantine esp-logcat`. Os dois são testados no CI, mas não com a placa.
 
-| Terminal | Ativar | Sinal de que deu certo |
-|----------|--------|------------------------|
-| PowerShell | `host\.venv\Scripts\Activate.ps1` | o prompt passa a começar com `(.venv)` |
-| cmd | `host\.venv\Scripts\activate.bat` | idem |
+**Do código-fonte** (para quem vai mexer na ferramenta): com o Rust instalado pelo
+[rustup](https://rustup.rs), na raiz do repositório:
 
-Sem ativar, use o caminho completo: `host\.venv\Scripts\esp-logcat.exe stream`.
+```powershell
+cd host
+cargo install --path crates/esp-logcat --locked
+```
 
-Se o PowerShell disser que "a execução de scripts foi desabilitada neste sistema", libere os
-scripts locais para o seu usuário (uma vez) com
-`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, ou use o cmd, ou o caminho completo.
+O rustup usa sozinho a versão do Rust fixada em `host/rust-toolchain.toml`, e o
+`esp-logcat` vai para `~/.cargo/bin`, que o rustup já pôs no PATH.
 
 ### 1.3 Gravar o firmware
 
@@ -197,7 +203,7 @@ Tudo que **não** é linha da placa vai para o **stderr**, entre `-- --`:
 Ao sair (`Ctrl+C`), o resumo conta as linhas de cada tipo e os eventos da sessão:
 
 ```
-100 lines, 44 log, 46 esp-idf, 10 raw, 0 invalid | lost 72, missed before connecting 0, reordered 0,
+100 lines, 44 log, 46 esp-idf, 10 raw, 0 invalid, 0 replies | lost 72, missed before connecting 0, reordered 0,
 restarts 0, uptime back 0, seq back 0, reconnects 0, overflows 0
 ```
 
@@ -341,13 +347,16 @@ A imagem é o `replay` de uma captura real com **dois boots** (a fixture
 resumo conta as perdas das duas rajadas (`lost 144`) e o reinício (`restarts 1`).
 
 - O arquivo pode vir do `esp-logcat stream > arquivo` (no PowerShell 5.1 ele sai em UTF-16, e o
-  `replay` lê assim mesmo), de um `cmd /c "... > arquivo"`, de uma captura da serial ou,
-  quando existir, do `dump` da flash (M5).
+  `replay` lê assim mesmo), de um `cmd /c "... > arquivo"`, de uma captura da serial ou de um
+  arquivo baixado da flash pelo `esp-logcat dump` (seção 8.5).
 - `-` no lugar do arquivo lê do stdin: `type captura.log | esp-logcat replay - "*:W"`.
-  Sessão do `--save`: passe o caminho direto. No PowerShell, o `type` e o `>` reescrevem as
-  quebras de linha, e um cabeçalho com CRLF não é mais sessão (vira log comum, sem filtro).
+  Sessão do `--save`: passe o caminho direto. No PowerShell, o `type` (`Get-Content`), o pipe
+  e o `>` reescrevem as quebras de linha em CRLF, e um cabeçalho com CRLF não é mais sessão
+  (vira log comum: tudo aparece como texto cru). Para mandar uma sessão pelo stdin, deixe o
+  `cmd` fazer o redirecionamento: `cmd /c "esp-logcat replay - < sessao.log"`.
 - O arquivo é lido de uma vez, sem o ritmo original. Um arquivo salvo com `stream --time`
-  também é lido: a coluna de hora é descartada (mostrá-la de volta chega com a #21).
+  também é lido: a coluna de hora é descartada. Para rever a hora do PC, grave com `--save`
+  (seção 3.10) e use `replay --time`.
 - `--lenient` aceita linhas editadas à mão: a mensagem vazia que perdeu o espaço (`TAG:`
   no fim da linha) e a última linha sem quebra de linha. Sem ele, o `replay` é estrito como
   a placa.
@@ -409,18 +418,24 @@ esp-logcat tui --save sessao.log                # grava a sessão (seção 3.10)
 
 ![esp-logcat tui](manual/img/tui.svg)
 
+(A imagem ainda é da versão 0.4, de antes da ferramenta em Rust: as teclas, os contadores e a
+linha de status são os mesmos; o desenho da janela muda um pouco. Ver
+[o fim do manual](#como-as-imagens-foram-feitas).)
+
 | Tecla | O que faz |
 |-------|-----------|
 | `espaço` | pausa a tela / volta a seguir. Pausado, as linhas continuam chegando (contadores e histórico); ao voltar, aparece tudo |
 | `f` | edita o filtro (`*:W HEARTBEAT:I`); `Enter` aplica e **redesenha o histórico**, `Esc` cancela. Filtro inválido: aviso, e o anterior continua |
 | `t` | liga ou desliga a hora do PC em cada linha |
 | `c` | limpa a tela (os contadores continuam) |
+| setas, `PgUp`/`PgDn`, `Home`/`End` | rolam o histórico; `End` volta para o fim |
+| `←`/`→` | deslocam a tela para os lados (linhas mais largas que a janela) |
 | `q` ou `Ctrl+C` | sai; o resumo da sessão aparece no terminal |
 
 - O cabeçalho mostra a porta e o estado (`connected`, `waiting`, `disconnected`).
 - A linha de status mostra linhas, perdidas, `missed`, reinícios, inválidas, escondidas pelo
   filtro e a taxa (linhas/s).
-- Rola com o mouse ou com `PgUp`/`PgDn`; o histórico guarda as últimas 10 mil linhas.
+- Rola também com a roda do mouse; o histórico guarda as últimas 10 mil linhas.
 - Funciona no Windows Terminal e no terminal do VS Code. O `stream` continua sendo o melhor
   para pipe e arquivo; o `tui` é para olhar.
 
@@ -492,7 +507,7 @@ Use a **nativa** para o logcat. Use a **COM10** quando precisar do console compl
 | `cannot choose a port (found: ...); use --port` | nenhuma porta nativa, ou mais de uma | rode `esp-logcat ports` e passe `--port COMx` |
 | `waiting for COM6: port busy` | outro programa com a porta aberta | feche o monitor serial (VS Code, `idf.py monitor`, outro terminal) |
 | `waiting for COM6: not available` sem fim | placa desligada, cabo só de energia, ou a porta mudou de número e a placa ainda não tinha sido vista nesta sessão | confira o cabo; rode `esp-logcat ports` |
-| `esp-logcat` não é reconhecido como comando | o ambiente não está ativado neste terminal | ative (seção 1.2) ou use `host\.venv\Scripts\esp-logcat.exe` |
+| `esp-logcat` não é reconhecido como comando | a pasta do `esp-logcat` não está no PATH deste terminal | abra um terminal novo depois de mudar o PATH (seção 1.2), ou use o caminho completo (`C:\tools\esp-logcat\esp-logcat.exe`) |
 | A porta nativa sumiu depois de um reset pela CH340K; o Windows mostra "Dispositivo USB Desconhecido" | placa atrás de um hub (`hardware.md`, item 5) | desconecte e reconecte o cabo; ligue a nativa direto no PC |
 | Muitos `lines lost` com tráfego alto | a aplicação loga mais de ~70 linhas/s (limite do espelho na UART) | esperado: as perdas são contadas, nunca travam a aplicação. O app de 1 kHz (#13) vai desligar o espelho |
 | `W LOGCAT: N lines not sent to usb` | a porta nativa ficou fechada | normal: são as linhas do período em que ninguém lia |
@@ -522,11 +537,14 @@ esp-logcat tui [opções] [TAG:L ...]     interface interativa (seção 3.11):
 esp-logcat shell [COMANDO | TAG:L ...]  comandos da placa (seção 8): um só, ou o prompt
     --json                               um comando: resposta em JSON
     --port, --baud
+esp-logcat dump                         baixa o log da flash para uma pasta nova (seção 8.5)
+    --out PASTA                          a pasta (padrão: dump-AAAAMMDD-HHMMSS)
+    --port, --baud
 esp-logcat --version
 ```
 
-Ainda não implementado: `dump` (marco M5). Os comandos que a placa entende estão na
-[seção 8](#8-comandos-do-console).
+`esp-logcat <comando> --help` mostra as opções e exemplos de cada um. Os comandos que a placa
+entende estão na [seção 8](#8-comandos-do-console).
 
 ---
 
@@ -564,6 +582,8 @@ somem depois do `I`:
 ![esp-logcat shell interativo](manual/img/shell_prompt.svg)
 
 No prompt, `help` lista os comandos, as setas trazem os anteriores, e Ctrl+D (ou `quit`) sai.
+`Ctrl+C` apaga a linha que você está digitando; esperando uma resposta, abandona o pedido
+(aparece `interrupted`) e o prompt volta.
 
 **Vários comandos de um script**: um por linha, pela entrada padrão.
 
@@ -730,10 +750,10 @@ log_036.txt: 49 lines, 5636 bytes, CRC ok
 Com a flash cheia (448 KB em 7 arquivos), o dump leva cerca de 1 s pela USB nativa. Enquanto
 ele sai, o log ao vivo não vai para a USB (como no `log tail`), e um pedido feito nesse meio-tempo
 só é respondido no fim. Se a rotação apagar um arquivo durante o dump (log muito intenso), a
-placa responde `failed log rotated during dump`, e os blocos que já chegaram inteiros valem. O
-shell Python ainda mostra esse caso como `dump block damaged` (o log ao vivo que volta depois
-entra na contagem de bytes do bloco); o host em Rust vai mostrar o motivo (#101).
-Gravar os arquivos no PC é com o `esp-logcat dump`, que vem no host em Rust (#101).
+placa corta o bloco e responde `failed log rotated during dump`. O shell mostra o bloco cortado
+como `log_NNN.txt: N bytes, aborted by the device`, seguido do erro; os blocos que já tinham
+chegado inteiros valem, e o log ao vivo que vem depois volta a aparecer como log.
+Para gravar os arquivos no PC, use o `esp-logcat dump` (seção 8.5).
 
 **`log clear`**: apaga todos os arquivos de log da flash e recomeça num `log_000.txt` vazio.
 **Não tem volta.** A primeira linha do log novo registra quantos arquivos e bytes saíram, e o
@@ -796,13 +816,50 @@ Os códigos `bad_args`, `full`, `busy`, `failed`, `unsupported` e `timeout` vêm
 placa que recebe um comando que não conhece responde `bad_command`, mas o shell já barra isso
 antes. Comandos são em minúsculas e sem abreviação; os níveis são em maiúsculas.
 
+### 8.5 Baixar o log da flash (`esp-logcat dump`)
+
+O `dump` pede o `log dump` à placa e grava cada arquivo da flash num arquivo do PC, com os
+mesmos bytes:
+
+```powershell
+esp-logcat dump                          # numa pasta nova: dump-AAAAMMDD-HHMMSS
+esp-logcat dump --out C:\logs\placa1     # numa pasta escolhida, que ainda não existe
+```
+
+Para cada arquivo, uma linha; no fim, o total:
+
+```
+log_030.txt: 65439 bytes, CRC ok
+...
+log_036.txt: 5636 bytes, CRC ok
+7 files, 398104 bytes in dump-20261205-035346
+```
+
+- **A pasta é sempre nova.** Se ela já existe, o `dump` recusa antes de abrir a porta (código
+  2) e não grava nada: um dump nunca escreve por cima de outro.
+- **Só vai para o disco o que chegou inteiro**, com o CRC-32 conferido. Um bloco danificado,
+  ou cortado pela placa (`log rotated during dump`, seção 8.3), aparece como
+  `log_NNN.txt: not saved, <motivo>`, os outros são gravados, e o código de saída é 1.
+- O nome de cada arquivo vem da placa e é conferido antes de virar caminho: só nomes simples,
+  sem `/`, `\` ou `..`, sem os nomes reservados do Windows (`CON`, `NUL`, `COM1`...) e sem
+  repetidos. Um nome recusado não é gravado, e o motivo aparece.
+- `Ctrl+C` no meio do dump grava os arquivos que já chegaram inteiros e sai com o código 130.
+- A porta é fechada antes de gravar no disco: com a placa desligada no fim, os arquivos estão
+  completos.
+
+Os arquivos são logs comuns, lidos pelo `replay` com filtros e o resumo:
+
+```powershell
+esp-logcat replay dump-20261205-035346\log_030.txt "*:W"
+```
+
 ---
 
 ## 9. O log na flash
 
 A placa guarda tudo o que loga numa partição de 512 KB da própria flash (LittleFS). O log
-sobrevive a um `reboot`, a um crash e a um corte de energia; ele só aparece no PC pela USB (como
-sempre) e, quando o `dump` chegar (#29), também baixado da flash.
+sobrevive a um `reboot`, a um crash e a um corte de energia; ele aparece no PC pela USB (como
+sempre) e pode ser baixado da flash com o `esp-logcat dump` (seção 8.5).
 
 ### 9.1 Onde e quanto
 
@@ -904,17 +961,12 @@ contado, nunca trava a aplicação.
 
 ## Como as imagens foram feitas
 
-1. `scripts/record_session.py <porta> <segundos> <saida.json> [--reset]` grava, de uma sessão
-   real com a placa, exatamente o que o transporte serial entregou (bytes e avisos) com o tempo
-   de cada um. As gravações estão em `docs/project/manual/sessions/`.
-2. `scripts/manual_screenshots.py` passa cada gravação pelo mesmo pipeline e pelo mesmo
-   renderer do `esp-logcat stream` e exporta a janela de terminal em SVG para
-   `docs/project/manual/img/`. Cortes em sessões longas aparecem como `...`.
-   As imagens do `shell` vêm de `scripts/record_shell.py <porta> <saida.json>`, que grava
-   execuções reais do shell (os bytes recebidos e os comandos enviados); o script as passa
-   pelo mesmo código do shell (casamento de respostas, blocos, `print_reply`).
-3. `scripts/readme_cover.py` desenha a capa do README (`docs/project/img/cover.svg`) com saída real
-   das mesmas gravações.
+As imagens são sessões reais com a placa. Os bytes e os avisos que o transporte serial entregou
+foram gravados com o tempo de cada um (as gravações estão em `docs/project/manual/sessions/`),
+e depois passados pelo mesmo caminho do `esp-logcat stream` e do `shell` e exportados como uma
+janela de terminal em SVG. Quem desenhou foram os scripts da versão 0.4, em Python, que saíram
+junto com a ferramenta em Python na versão 0.5.0 (estão no histórico do Git).
 
-Quando a saída mudar, grave de novo e rode os scripts: as imagens sempre mostram o que a
-ferramenta realmente faz.
+A saída do `stream`, do `replay` e do `shell` não mudou na 0.5.0: os casos compartilhados de
+`conformance/` garantem o mesmo texto e as mesmas cores. A imagem da `tui` mostra a interface
+da 0.4. Um gerador em Rust vai refazer todas a partir das mesmas gravações (#130).

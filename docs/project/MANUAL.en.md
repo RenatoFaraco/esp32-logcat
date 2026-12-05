@@ -6,9 +6,8 @@
 
 > Versão em português: [MANUAL.md](MANUAL.md)
 
-The terminal pictures in this manual are **real output from the board**: sessions recorded with
-`scripts/record_session.py` and drawn by the same code as `esp-logcat stream`
-(`scripts/manual_screenshots.py`, see [the end of this manual](#how-the-pictures-were-made)).
+The terminal pictures in this manual are **real output from the board**: sessions recorded
+and drawn by the tool's own code (see [the end of this manual](#how-the-pictures-were-made)).
 
 ## Start here
 
@@ -16,27 +15,14 @@ With the firmware flashed and the board plugged in through the native USB-C port
 terminal (**PowerShell** or **Command Prompt**, `cmd`; in VS Code: *Terminal → New Terminal*)
 and type:
 
-**PowerShell**
-
 ```powershell
-cd C:\dev\esp32-logcat
-host\.venv\Scripts\Activate.ps1
 esp-logcat ports
 esp-logcat stream --reset
 ```
 
-**Command Prompt (cmd)**
-
-```bat
-cd /d C:\dev\esp32-logcat
-host\.venv\Scripts\activate.bat
-esp-logcat ports
-esp-logcat stream --reset
-```
-
-`Ctrl+C` stops it. The `esp-logcat` commands are the same in both terminals; only the
-environment activation (2nd line) and a few pipe tricks (section 4) differ. First time on this
-machine, no environment yet or no firmware on the board: section 1.
+`Ctrl+C` stops it. The `esp-logcat` commands are the same in both terminals; only a few pipe
+tricks differ (section 4). First time on this machine, the tool not installed yet or no
+firmware on the board: section 1.
 
 ## Contents
 
@@ -57,9 +43,10 @@ machine, no environment yet or no firmware on the board: section 1.
 ### 1.1 What you need
 
 - An ESP32-C3 board with two USB-C ports (the one used here: `hardware.md`).
-- Windows with ESP-IDF 6.1.1 (installed with EIM) and Python 3.12. The commands work in
-  **PowerShell** and in the **Command Prompt (cmd)**, from the repository root
-  (`C:\dev\esp32-logcat`); where the two differ, this manual shows both.
+- Windows with ESP-IDF 6.1.1 (installed with EIM), only to flash the firmware. `esp-logcat`
+  is a single program: it needs neither Python nor anything else installed. The commands work
+  in **PowerShell** and in the **Command Prompt (cmd)**; where the two differ, this manual
+  shows both.
 - **A cable on the USB-C of the native port (USB-Serial-JTAG)**, plugged **straight into the
   PC**, not into a hub: behind a hub, a reset through the EN pin sometimes makes Windows lose
   the port (`hardware.md`, item 5). The other USB-C (CH340K bridge) is optional: it carries the
@@ -67,29 +54,47 @@ machine, no environment yet or no firmware on the board: section 1.
 
 ### 1.2 Install the PC tool (once)
 
+Download the package for your system from the
+[latest release page](https://github.com/RenatoFaraco/esp32-logcat/releases/latest):
+
+| System | Package |
+|--------|---------|
+| Windows (x64) | `esp-logcat-<version>-x86_64-pc-windows-msvc.zip` |
+| Linux (x64) | `esp-logcat-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS (Apple silicon) | `esp-logcat-<version>-aarch64-apple-darwin.tar.gz` |
+
+The `SHA256SUMS` on the same page checks the download (`Get-FileHash file.zip` in PowerShell).
+
+**Windows.** Extract the `.zip` into a folder of yours and put that folder on your user's
+PATH. Once, in PowerShell, in the folder the `.zip` was downloaded to:
+
 ```powershell
-cd host
-py -3.12 -m venv .venv
-.venv\Scripts\python -m pip install -e ".[dev]"
-cd ..
+Expand-Archive esp-logcat-*-x86_64-pc-windows-msvc.zip C:\tools
+Get-Item C:\tools\esp-logcat-*-x86_64-pc-windows-msvc | Rename-Item -NewName esp-logcat
+$path = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", "$path;C:\tools\esp-logcat", "User")
 ```
 
-(The same commands work in cmd; replace `cd ..` with `cd /d C:\dev\esp32-logcat`.)
+Open a **new terminal** (the PATH only applies to terminals opened afterwards) and check:
+`esp-logcat --version`. Without the PATH, use the full path:
+`C:\tools\esp-logcat\esp-logcat.exe stream`.
 
-This creates the command `host\.venv\Scripts\esp-logcat.exe`. To avoid typing the path,
-**activate the environment** in each terminal you open and use just `esp-logcat`, as the rest
-of this manual does:
+**Linux and macOS.** `tar xzf esp-logcat-*.tar.gz` and copy `esp-logcat` into a folder on the
+PATH (`~/.local/bin`, for example). On Linux, the serial port needs your user in the `dialout`
+group (`sudo usermod -aG dialout $USER`, then log in again). On macOS, the binary is not
+signed: the first time, allow it with `xattr -d com.apple.quarantine esp-logcat`. Both are
+tested in CI, but not with the board.
 
-| Terminal | Activate | Sign that it worked |
-|----------|----------|---------------------|
-| PowerShell | `host\.venv\Scripts\Activate.ps1` | the prompt starts with `(.venv)` |
-| cmd | `host\.venv\Scripts\activate.bat` | same |
+**From source** (for people who will work on the tool): with Rust installed through
+[rustup](https://rustup.rs), from the repository root:
 
-Without activating, use the full path: `host\.venv\Scripts\esp-logcat.exe stream`.
+```powershell
+cd host
+cargo install --path crates/esp-logcat --locked
+```
 
-If PowerShell says that "running scripts is disabled on this system", allow local scripts for
-your user (once) with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or use cmd, or the
-full path.
+rustup picks the Rust version pinned in `host/rust-toolchain.toml` by itself, and `esp-logcat`
+goes into `~/.cargo/bin`, which rustup already put on the PATH.
 
 ### 1.3 Flash the firmware
 
@@ -198,7 +203,7 @@ Everything that is **not** a line from the board goes to **stderr**, between `--
 On exit (`Ctrl+C`) the summary counts the lines of each kind and the session's events:
 
 ```
-100 lines, 44 log, 46 esp-idf, 10 raw, 0 invalid | lost 72, missed before connecting 0, reordered 0,
+100 lines, 44 log, 46 esp-idf, 10 raw, 0 invalid, 0 replies | lost 72, missed before connecting 0, reordered 0,
 restarts 0, uptime back 0, seq back 0, reconnects 0, overflows 0
 ```
 
@@ -341,13 +346,16 @@ The picture is the `replay` of a real capture with **two boots** (the fixture
 the summary counts the losses of both bursts (`lost 144`) and the restart (`restarts 1`).
 
 - The file may come from `esp-logcat stream > file` (in PowerShell 5.1 that writes UTF-16, and
-  `replay` reads it anyway), from `cmd /c "... > file"`, from a serial capture or, once it
-  exists, from the flash `dump` (M5).
+  `replay` reads it anyway), from `cmd /c "... > file"`, from a serial capture or from a file
+  downloaded from flash by `esp-logcat dump` (section 8.5).
 - `-` instead of a file reads stdin: `type capture.log | esp-logcat replay - "*:W"`.
-  For a `--save` session, pass the path instead. In PowerShell, `type` and `>` rewrite the line
-  breaks, and a header with CRLF is no longer a session (it is a plain log, unfiltered).
+  For a `--save` session, pass the path instead. In PowerShell, `type` (`Get-Content`), the pipe
+  and `>` rewrite the line breaks as CRLF, and a header with CRLF is no longer a session (it is
+  a plain log: everything shows as raw text). To send a session through stdin, let `cmd` do the
+  redirection: `cmd /c "esp-logcat replay - < session.log"`.
 - The file is read in one go, without the original pace. A file saved with `stream --time`
-  is read too: the time column is dropped (showing it again comes with #21).
+  is read too: the time column is dropped. To see the PC time again, record with `--save`
+  (section 3.10) and use `replay --time`.
 - `--lenient` accepts hand-edited lines: an empty message that lost its space (`TAG:` at the
   end of the line) and a last line without a line break. Without it, `replay` is as strict
   as the board.
@@ -409,18 +417,24 @@ esp-logcat tui --save session.log               # save the session (section 3.10
 
 ![esp-logcat tui](manual/img/tui.svg)
 
+(The picture is still from version 0.4, before the Rust tool: the keys, the counters and the
+status line are the same; the window is drawn a little differently. See
+[the end of this manual](#how-the-pictures-were-made).)
+
 | Key | What it does |
 |-----|--------------|
 | `space` | pause the screen / follow again. While paused, lines keep arriving (counters and history); resuming shows them all |
 | `f` | edit the filter (`*:W HEARTBEAT:I`); `Enter` applies it and **redraws the history**, `Esc` cancels. An invalid filter: a warning, and the previous one stays |
 | `t` | show or hide the PC time on each line |
 | `c` | clear the screen (the counters stay) |
+| arrows, `PgUp`/`PgDn`, `Home`/`End` | scroll the history; `End` goes back to the bottom |
+| `←`/`→` | move the screen sideways (lines wider than the window) |
 | `q` or `Ctrl+C` | quit; the session summary is printed in the terminal |
 
 - The header shows the port and its state (`connected`, `waiting`, `disconnected`).
 - The status line shows lines, lost, `missed`, restarts, invalid, hidden by the filter and the
   rate (lines/s).
-- Scroll with the mouse or `PgUp`/`PgDn`; the history keeps the last 10 thousand lines.
+- The mouse wheel scrolls too; the history keeps the last 10 thousand lines.
 - Works in Windows Terminal and the VS Code terminal. `stream` is still the one for pipes and
   files; `tui` is for watching.
 
@@ -493,7 +507,7 @@ Use the **native** port for the logcat. Use **COM10** when you need the full con
 | `cannot choose a port (found: ...); use --port` | no native port, or more than one | run `esp-logcat ports` and pass `--port COMx` |
 | `waiting for COM6: port busy` | another program has the port open | close the serial monitor (VS Code, `idf.py monitor`, another terminal) |
 | `waiting for COM6: not available` forever | board off, a charge-only cable, or the port changed number before the board was seen in this session | check the cable; run `esp-logcat ports` |
-| `esp-logcat` is not recognized | the environment is not active in this terminal | activate it (section 1.2) or use `host\.venv\Scripts\esp-logcat.exe` |
+| `esp-logcat` is not recognized | the `esp-logcat` folder is not on this terminal's PATH | open a new terminal after changing the PATH (section 1.2), or use the full path (`C:\tools\esp-logcat\esp-logcat.exe`) |
 | The native port vanished after a reset through the CH340K; Windows shows "Unknown USB Device" | the board is behind a hub (`hardware.md`, item 5) | unplug and replug the cable; plug the native port straight into the PC |
 | Many `lines lost` under heavy traffic | the application logs more than ~70 lines/s (the UART mirror's limit) | expected: losses are counted and never stall the application. The 1 kHz app (#13) will turn the mirror off |
 | `W LOGCAT: N lines not sent to usb` | the native port stayed closed | normal: those are the lines from while nobody was reading |
@@ -523,11 +537,14 @@ esp-logcat tui [options] [TAG:L ...]    interactive interface (section 3.11):
 esp-logcat shell [COMMAND | TAG:L ...]  board commands (section 8): one, or the prompt
     --json                               one command: the reply as JSON
     --port, --baud
+esp-logcat dump                         download the log in flash into a new folder (section 8.5)
+    --out FOLDER                         the folder (default: dump-YYYYMMDD-HHMMSS)
+    --port, --baud
 esp-logcat --version
 ```
 
-Not implemented yet: `dump` (milestone M5). The commands the board understands are in
-[section 8](#8-console-commands).
+`esp-logcat <command> --help` shows the options and examples of each one. The commands the
+board understands are in [section 8](#8-console-commands).
 
 ---
 
@@ -566,7 +583,8 @@ after `I`:
 ![esp-logcat shell interactive](manual/img/shell_prompt.svg)
 
 At the prompt, `help` lists the commands, the arrow keys bring back earlier ones, and Ctrl+D (or
-`quit`) leaves.
+`quit`) leaves. `Ctrl+C` clears the line being typed; while waiting for a reply, it abandons the
+request (`interrupted` shows) and the prompt comes back.
 
 **Several commands from a script**: one per line, on standard input.
 
@@ -734,11 +752,10 @@ log_036.txt: 49 lines, 5636 bytes, CRC ok
 With the flash full (448 KB in 7 files), the dump takes about 1 s over the native USB. While it
 goes out, the live log does not go to the USB (as with `log tail`), and a request made meanwhile
 is answered only at the end. If the rotation removes a file during the dump (very heavy
-logging), the board replies `failed log rotated during dump`, and the blocks that already
-arrived whole are valid. The Python shell still shows that case as `dump block damaged` (the
-live log that comes back afterwards goes into the block's byte count); the Rust host will show
-the reason (#101). Saving the files on the PC is `esp-logcat dump`, which comes with the Rust host
-(#101).
+logging), the board cuts the block and replies `failed log rotated during dump`. The shell
+shows the cut block as `log_NNN.txt: N bytes, aborted by the device`, followed by the error; the
+blocks that had already arrived whole are valid, and the live log that comes afterwards shows
+as log again. To save the files on the PC, use `esp-logcat dump` (section 8.5).
 
 **`log clear`**: removes every log file from flash and starts again in an empty `log_000.txt`.
 **It cannot be undone.** The first line of the new log records how many files and bytes went,
@@ -801,13 +818,50 @@ The codes `bad_args`, `full`, `busy`, `failed`, `unsupported` and `timeout` come
 the shell. A board that gets a command it does not know answers `bad_command`, but the shell
 stops that earlier. Commands are lowercase with no abbreviations; levels are uppercase.
 
+### 8.5 Downloading the log in flash (`esp-logcat dump`)
+
+`dump` asks the board for `log dump` and saves each file in flash as a file on the PC, with the
+same bytes:
+
+```powershell
+esp-logcat dump                          # into a new folder: dump-YYYYMMDD-HHMMSS
+esp-logcat dump --out C:\logs\board1     # into a folder you choose, that does not exist yet
+```
+
+One line per file; at the end, the total:
+
+```
+log_030.txt: 65439 bytes, CRC ok
+...
+log_036.txt: 5636 bytes, CRC ok
+7 files, 398104 bytes in dump-20261205-035346
+```
+
+- **The folder is always new.** If it already exists, `dump` refuses before opening the port
+  (exit code 2) and writes nothing: a dump never writes over another.
+- **Only what arrived whole goes to disk**, with its CRC-32 checked. A damaged block, or one
+  cut by the board (`log rotated during dump`, section 8.3), shows as
+  `log_NNN.txt: not saved, <reason>`, the others are saved, and the exit code is 1.
+- Each file name comes from the board and is checked before it becomes a path: only plain
+  names, no `/`, `\` or `..`, none of Windows' reserved names (`CON`, `NUL`, `COM1`...) and no
+  duplicates. A refused name is not saved, and the reason is shown.
+- `Ctrl+C` during the dump saves the files that already arrived whole and exits with code 130.
+- The port is closed before writing to disk: if the board is unplugged at the end, the files
+  are complete.
+
+The files are plain logs, read by `replay` with filters and the summary:
+
+```powershell
+esp-logcat replay dump-20261205-035346\log_030.txt "*:W"
+```
+
 ---
 
 ## 9. The log in flash
 
 The board keeps everything it logs in a 512 KB partition of its own flash (LittleFS). The log
-survives a `reboot`, a crash and a power cut; it shows on the PC through the USB (as always) and,
-once `dump` arrives (#29), also downloaded from flash.
+survives a `reboot`, a crash and a power cut; it shows on the PC through the USB (as always) and
+can be downloaded from flash with `esp-logcat dump` (section 8.5).
 
 ### 9.1 Where and how much
 
@@ -911,17 +965,12 @@ blocking the application.
 
 ## How the pictures were made
 
-1. `scripts/record_session.py <port> <seconds> <out.json> [--reset]` records, from a real
-   session with the board, exactly what the serial transport delivered (bytes and notices) with
-   the time of each. The recordings live in `docs/project/manual/sessions/`.
-2. `scripts/manual_screenshots.py` runs each recording through the same pipeline and renderer
-   as `esp-logcat stream` and exports the terminal window as SVG into `docs/project/manual/img/`. Cuts
-   in long sessions show up as `...`. The `shell` pictures come from
-   `scripts/record_shell.py <port> <out.json>`, which records real shell runs (the bytes
-   received and the commands sent); the script replays them through the shell's own code
-   (reply matching, blocks, `print_reply`).
-3. `scripts/readme_cover.py` draws the README cover (`docs/project/img/cover.svg`) with real output
-   from the same recordings.
+The pictures are real sessions with the board. The bytes and notices the serial transport gave
+were recorded with their times (the recordings are in `docs/project/manual/sessions/`), then
+passed through the same path as `esp-logcat stream` and `shell` and exported as a terminal
+window in SVG. They were drawn by the version 0.4 scripts, in Python, which left with the
+Python tool in version 0.5.0 (they are in the Git history).
 
-When the output changes, record again and rerun the scripts: the pictures always show what
-the tool really does.
+The output of `stream`, `replay` and `shell` did not change in 0.5.0: the shared cases in
+`conformance/` keep the same text and the same colors. The `tui` picture shows the 0.4
+interface. A generator in Rust will redraw them all from the same recordings (#130).
