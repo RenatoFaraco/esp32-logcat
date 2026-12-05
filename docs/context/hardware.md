@@ -64,19 +64,20 @@ Para acompanhar a placa, use a ferramenta do projeto, que já trata as armadilha
 (abre com DTR/RTS soltos, normaliza CRLF, reconecta e acha a placa se a COM mudar):
 
 ```sh
-host/.venv/Scripts/esp-logcat ports                    # lista as portas e marca a nativa
-host/.venv/Scripts/esp-logcat stream                   # nativa, se houver só uma
-host/.venv/Scripts/esp-logcat stream --port COM10 --reset --time
+esp-logcat ports                    # lista as portas e marca a nativa
+esp-logcat stream                   # nativa, se houver só uma
+esp-logcat stream --port COM10 --reset --time
 ```
 
 O stdout recebe só as linhas da placa; avisos (conexão, lacunas, reinício) e o resumo vão
 para o stderr.
 
 `scripts/serial_capture.py` reinicia a placa e grava o boot das duas portas ao mesmo tempo,
-sem interação (útil para registrar evidências):
+sem interação (útil para registrar evidências). Ele usa o `pyserial`
+(`pip install pyserial`):
 
 ```sh
-host/.venv/Scripts/python scripts/serial_capture.py COM10 COM6 6 boot
+python scripts/serial_capture.py COM10 COM6 6 boot
 ```
 
 ## Comportamentos que importam para o projeto

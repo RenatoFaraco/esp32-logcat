@@ -13,7 +13,8 @@ commits em inglês.
 
 ## Ambiente
 - Windows nativo (não WSL) para firmware — USB funciona direto.
-- ESP-IDF 6.1.1 e CMake no VS Code. Python 3.12 com `.venv` na pasta `host/`.
+- ESP-IDF 6.1.1 e CMake no VS Code. Rust pelo rustup (versão fixada em
+  `host/rust-toolchain.toml`). Python 3.12 só para os geradores de `conformance/` e os `scripts/`.
 - Placa alvo: ESP32-C3 rev v0.4 com 4 MB de flash embutida e duas USB-C: uma no
   USB-Serial-JTAG nativo, outra numa ponte CH340K na UART0. Hardware chegou em 06/nov/2026;
   fatos, portas e armadilhas em `docs/context/hardware.md` (leia antes de mexer em gravação/serial).
@@ -24,7 +25,7 @@ commits em inglês.
   `C:\esp\v6.1.1\esp-idf`, ferramentas em `C:\Espressif\tools` (EIM); ativar no PowerShell com
   `. 'C:\Espressif\tools\Microsoft.v6.1.1.PowerShell_profile.ps1'` (o atalho "IDF_v6.1.1_Powershell"
   faz o mesmo). Núcleo e host continuam testados no PC (presets do CMake em
-  `firmware/test/host`, rodados nesse mesmo terminal; pytest); a placa valida adaptadores.
+  `firmware/test/host`, rodados nesse mesmo terminal; `cargo test`); a placa valida adaptadores.
 
 ## Estrutura
 ```
@@ -37,9 +38,11 @@ esp32-logcat/
 │   ├── agents/               subagentes do projeto (ver "Subagentes")
 │   └── settings.json         permissões dos comandos de teste
 ├── .github/
-│   ├── workflows/ci.yml      testes native + pytest + validação dos templates
+│   ├── workflows/ci.yml      testes native + host (cargo) + conformance + validação dos templates
+│   ├── workflows/release.yml binários do host por SO; com tag v*, o rascunho do Release
 │   └── ISSUE_TEMPLATE/       formulários de issue
-├── conformance/              casos do fio lidos pelo C++, pelo Python e pelo Rust
+├── conformance/              casos do fio lidos pelo C++ e pelo Rust (geradores em Python)
+├── ruff.toml                 regras do Python que sobrou (conformance/, scripts/)
 ├── scripts/                  github_bootstrap.py (GitHub), serial_capture.py (boot nas 2 portas)
 ├── docs/                     índice em docs/README.md
 │   ├── project/              como trabalhamos: MANUAL (pt/en), CONVENTIONS, ROADMAP, imagens
@@ -60,13 +63,11 @@ esp32-logcat/
 │   └── test/
 │       ├── host/             testes do núcleo no PC: CMake + Unity + ctest (presets native/asan/tsan)
 │       └── target/           testes na placa: app de teste do IDF (LittleFS, NVS)
-├── host-rs/                  host em Rust (ADR-014): logcat-wire (formato, sem I/O),
-│                             logcat-serial (portas, reconexão), esp-logcat (CLI)
-└── host/                     ferramenta Python `esp-logcat`, congelada (só correções)
-    ├── pyproject.toml
-    ├── src/esp_logcat/       backend (transport, parser, filtros) + render; tui/ (Textual)
-    └── tests/
-        └── fixtures/         logs de exemplo para testes e replay
+└── host/                     ferramenta `esp-logcat` em Rust (ADR-014), workspace Cargo
+    ├── crates/logcat-wire/   formato do fio, sem I/O, no_std + alloc
+    ├── crates/logcat-serial/ portas, abertura sem reset, reconexão
+    ├── crates/esp-logcat/    a CLI: stream, replay, tui (ratatui), shell, dump
+    └── tests/fixtures/       capturas reais da placa (replay, testes)
 ```
 
 ## Regras de arquitetura
@@ -88,8 +89,8 @@ esp32-logcat/
 3. Teste primeiro quando der (núcleo e host). Rodar:
    - `cmake --preset native && cmake --build --preset native && ctest --preset native`
      (em `firmware/test/host`, no PowerShell do ESP-IDF)
-   - `pytest` (em `host/`, com `.venv` ativo)
-   - `cargo test` (em `host-rs/`)
+   - `cargo test` (em `host/`), mais `cargo fmt --check` e `cargo clippy --all-targets -- -D warnings`
+   - mudou um gerador de `conformance/`: rodar o `make_*_cases.py` e commitar o TSV junto
    - Na placa, quando o pedido mexe nos adaptadores de flash ou NVS: `idf.py -p COMx flash
      monitor` em `firmware/test/target`, pela CH340K (a saída do Unity sai na UART0). Formata
      a partição `logs`: regrave a demo depois.
@@ -99,10 +100,9 @@ esp32-logcat/
 ## Subagentes (`.claude/agents/`)
 | Agente | Quando delegar | Pode |
 |--------|----------------|------|
-| `test-runner` | Depois de mudar `firmware/` ou `host/`; antes de commitar | Rodar os testes do núcleo, pytest e cargo (alvo só se o componente, a demo ou o build mudou) |
+| `test-runner` | Depois de mudar `firmware/` ou `host/`; antes de commitar | Rodar os testes do núcleo e do host (cargo) e os geradores da conformance (alvo só se o componente, a demo ou o build mudou) |
 | `firmware-reviewer` | Depois de escrever/alterar C++ em `firmware/`, antes do PR | Só ler |
-| `host-reviewer` | Depois de escrever/alterar Python em `host/` (backend ou TUI), antes do PR | Só ler |
-| `host-rs-reviewer` | Depois de escrever/alterar Rust em `host-rs/`, antes do PR | Só ler |
+| `host-reviewer` | Depois de escrever/alterar Rust em `host/`, antes do PR | Só ler |
 | `persistence-auditor` | Mudou formato da linha, parser, buffer, flash, NVS, RTC ou partições | Só ler |
 | `milestone-checker` | Antes de fechar marco ou abrir PR de release | Só ler |
 

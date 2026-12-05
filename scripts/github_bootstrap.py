@@ -22,7 +22,7 @@ LABELS = [
     ("core", "Platform-independent C++ core (firmware/components/esp32_logcat/core)", "1d76db"),
     ("fw", "ESP-IDF adapters, demo app, target build", "0e8a16"),
     ("host", "esp-logcat host tool (Python, then Rust)", "fbca04"),
-    ("rust", "Rust code (host-rs workspace)", "dea584"),
+    ("rust", "Rust code (the host workspace)", "dea584"),
     ("ci", "GitHub Actions, build and tooling", "5319e7"),
     ("needs-hardware", "Requires the ESP32-C3 board (expected ~2026-11-11)", "b60205"),
     ("test", "Test or measurement task, including acceptance criteria", "c2e0c6"),

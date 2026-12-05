@@ -1,5 +1,6 @@
 # ADR-008: Host em camadas, com TUI (Textual) como segundo frontend
-- Status: aceita
+- Status: aceita; a parte do Textual foi substituída pelo ADR-014 na v0.5.0 (a TUI é em ratatui).
+  As camadas continuam valendo
 - Data: 2026-11-07
 
 ## Contexto

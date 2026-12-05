@@ -76,14 +76,14 @@ body:
         - Flash size:
         - ESP-IDF version:
         - Host OS:
-        - Python version:
+        - esp-logcat version (`esp-logcat --version`):
       render: markdown
 
   - type: textarea
     id: logs
     attributes:
       label: Logs
-      description: Device output (`esp-logcat stream` or `log dump`) and/or host traceback.
+      description: Device output (`esp-logcat stream`, `esp-logcat dump`) and/or the host's error message.
       render: text
 
   - type: checkboxes

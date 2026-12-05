@@ -48,7 +48,7 @@ You can contribute in several ways:
 
 - Report bugs and unexpected behavior.
 - Suggest improvements to the firmware or host application.
-- Improve the Python CLI and terminal interface.
+- Improve the Rust CLI and terminal interface.
 - Add unit tests and conformance cases.
 - Improve firmware reliability and resource efficiency.
 - Improve documentation and examples.
@@ -68,7 +68,7 @@ Please include:
 - Relevant terminal output, logs, or error messages.
 - Hardware model and ESP32 revision.
 - ESP-IDF version, when relevant.
-- Python and operating system versions, when relevant.
+- `esp-logcat --version` and the operating system, when relevant.
 - Whether the issue occurs consistently or intermittently.
 
 For firmware-related problems, also mention:
@@ -101,7 +101,9 @@ Features that affect the architecture, wire protocol, persistence model, or publ
 
 The current development environment uses:
 
-- Python 3.12 or newer.
+- Rust, through [rustup](https://rustup.rs) (it installs the version pinned in
+  `host/rust-toolchain.toml`).
+- Python 3.12 or newer, only to regenerate the cases in `conformance/`.
 - ESP-IDF 6.1.1 (on Windows, installed with the EIM installer).
 - CMake 3.25+, Ninja and a C++17 GCC for the firmware core tests on the PC.
 - Git.
@@ -148,44 +150,19 @@ These environments are also executed by the project's CI pipeline.
 
 ### Host environment
 
-From the repository root:
+From the repository root (rustup installs the pinned toolchain on the first command):
 
 ```bash
 cd host
-python -m venv .venv
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 ```
 
-Activate the environment.
-
-Windows PowerShell:
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-Linux/macOS:
+Run the tool from the source:
 
 ```bash
-source .venv/bin/activate
-```
-
-Install development dependencies:
-
-```bash
-pip install -e ".[dev]"
-```
-
-Run tests:
-
-```bash
-pytest
-```
-
-Run linting and formatting checks:
-
-```bash
-ruff check .
-ruff format --check .
+cargo run --release -- stream
 ```
 
 ## Development Guidelines
@@ -230,21 +207,21 @@ When modifying queues, callbacks, hooks, shared buffers, or persistent storage, 
 
 Do not introduce blocking synchronization into the logging path without an explicit architectural justification.
 
-### Python (host)
+### Rust (host)
 
-The host application uses Python 3.12 and a `src` package layout.
+The host is a Cargo workspace in `host/`: `logcat-wire` (the wire format, no I/O, `no_std` +
+`alloc`), `logcat-serial` (ports and reconnection) and `esp-logcat` (the CLI).
 
 Contributions should:
 
-- Follow PEP 8 naming conventions.
-- Include type hints for public functions.
+- Pass `cargo fmt` and `cargo clippy -D warnings`.
+- Use no `unsafe`. `unwrap`, `expect`, `panic!` and direct indexing only in tests: input from
+  the board must never panic the tool.
 - Keep parsing and filtering logic independent of serial I/O.
 - Prefer small, testable functions.
 - Handle malformed or incomplete input safely.
 - Avoid unbounded buffering.
 - Preserve compatibility between the firmware output and the host parser.
-
-Use Ruff for linting and formatting.
 
 ### Wire protocol
 
@@ -273,10 +250,8 @@ Choose the tests relevant to the modified components.
 | Firmware TSan (Linux) | same, with the `tsan` preset |
 | ESP32-C3 build | `cd firmware/examples/demo && idf.py build` |
 | On-board tests (needs the board; formats the `logs` partition) | `cd firmware/test/target && idf.py -p COMx flash monitor` (UART bridge port) |
-| Host application | `cd host && pytest` |
-| Host lint | `cd host && ruff check .` |
-| Host formatting | `cd host && ruff format --check .` |
-| Rust host | `cd host-rs && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
+| Host application | `cd host && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
+| Conformance cases | `python conformance/make_<suite>_cases.py` (the TSV must not change unless the generator did) |
 
 ### Testing expectations
 
@@ -304,9 +279,9 @@ The current CI pipeline covers:
 - ESP32-C3 firmware build.
 - AddressSanitizer and UndefinedBehaviorSanitizer.
 - ThreadSanitizer.
-- Python tests.
-- Python linting and formatting.
-- Rust formatting, clippy and tests (Linux and Windows).
+- Rust formatting, clippy and tests of the host (Linux and Windows).
+- Conformance cases equal to what their generators write.
+- Host binaries for Windows, Linux and macOS (on pull requests that touch the host).
 - GitHub issue form and workflow validation.
 
 All applicable CI checks should pass before a pull request is merged.
@@ -324,7 +299,7 @@ If a protocol change is necessary:
 5. Update the wire-format specification.
 6. Ensure all affected tests pass.
 
-The expected behavior must be defined independently of either parser implementation. Neither the C++ formatter nor the Python parser should be treated as the sole source of truth.
+The expected behavior must be defined independently of either parser implementation. Neither the C++ formatter nor the Rust parser should be treated as the sole source of truth.
 
 ## Documentation
 

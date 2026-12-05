@@ -1,5 +1,5 @@
 name: "Task: host tool feature"
-description: Planned work on the esp-logcat Python tool (host/).
+description: Planned work on the esp-logcat tool, in Rust (host/).
 title: "host: "
 labels: ["host"]
 body:
@@ -26,14 +26,14 @@ body:
     id: scope
     attributes:
       label: Scope
-      description: Modules touched (parser, filters, render, transport, cli…). Keep logic in pure functions.
+      description: Crates and modules touched (logcat-wire, logcat-serial, esp-logcat pipeline, filter, render, console…). Keep logic free of I/O.
     validations:
       required: true
 
   - type: textarea
     id: tests
     attributes:
-      label: Tests (pytest)
+      label: Tests (cargo test, conformance cases)
       placeholder: |
         - [ ] ...
     validations:

@@ -13,7 +13,7 @@ firmware/**/sdkconfig.old
 firmware/**/managed_components/
 firmware/**/build*/
 
-# --- Python / host ---
+# --- Python (conformance/ generators and scripts/) ---
 .venv/
 __pycache__/
 *.py[cod]
@@ -43,4 +43,4 @@ desktop.ini
 
 
 # Rust host (ADR-014)
-host-rs/target/
+host/target/

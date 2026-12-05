@@ -15,7 +15,8 @@ timeout is 2 s, the restart timeout 10 s. A case ends with whole lines: what the
 at its end is not part of the exchange.
 
 TSV columns: name, hosts, steps, output.
-- hosts: both, or rust (the Python host is frozen, ADR-014: what only Rust does)
+- hosts: both, or rust (what only the Rust host does; "both" cases were also run against
+  the Python host until v0.4.0, ADR-014)
 - steps, separated by spaces:
     at:<ms>              the clock
     connect, drop        the port opened, the port was lost

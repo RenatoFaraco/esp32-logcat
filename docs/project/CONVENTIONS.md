@@ -78,21 +78,21 @@ Um commit = uma mudança coerente que compila e passa nos testes.
 
 Nunca logar segredos (senha de Wi-Fi, chaves, tokens).
 
-## 4. Python (host)
+## 4. Rust (host)
 
-- Python ≥ 3.12, *src layout* (`host/src/esp_logcat/`), `pyproject.toml`.
-- Dependências mínimas: `pyserial`, `rich`. Dev: `pytest`, `ruff`.
-- `ruff check` e `ruff format` (linha 100). Type hints em toda função pública.
-- Nomes PEP 8: `snake_case` para funções/módulos, `PascalCase` para classes.
-- Lógica (parser, filtros) em funções puras, sem I/O → testáveis sem placa.
-- Ambiente: `.venv` dentro de `host/`, nunca commitado.
-
-### Rust (host-rs)
-
-- Versão fixada em `host-rs/rust-toolchain.toml`; `cargo fmt` e `cargo clippy` sem avisos.
+- Versão fixada em `host/rust-toolchain.toml`; `cargo fmt` e `cargo clippy` sem avisos
+  (`-D warnings`, `--locked` no CI).
 - `unsafe` proibido. `unwrap`, `expect`, `panic!` e índice direto, só em testes: entrada da placa
   nunca causa pânico.
 - `logcat-wire` é `no_std` + `alloc`, sem dependências (ADR-014 §7; o CI compila para RISC-V).
+- Lógica (parser, filtros, troca do console) sem I/O e com o relógio injetado → testável sem
+  placa. Texto da placa é dado: nunca vira sequência de controle no terminal.
+- O binário do Windows leva o runtime de C (`host/.cargo/config.toml`): roda num PC limpo.
+
+### Python (o que sobrou)
+
+- Só os geradores de `conformance/` e os `scripts/`, Python ≥ 3.12, sem pacote nem ambiente
+  próprio. `ruff check` e `ruff format` (regras em `ruff.toml`, linha 100) nos geradores.
 
 ## 5. Testes
 
@@ -102,31 +102,29 @@ Nunca logar segredos (senha de Wi-Fi, chaves, tokens).
 | Núcleo C++ sob ASan+UBSan | Unity + sanitizers | o mesmo com o preset `asan` (só Linux/CI) |
 | Núcleo C++ sob TSan | Unity + sanitizer | o mesmo com o preset `tsan` (só Linux/CI) |
 | Adaptadores na placa (LittleFS, NVS) | app de teste do IDF + Unity | `cd firmware/test/target && idf.py -p COMx flash monitor` (pela CH340K; formata a partição `logs`) |
-| Host | pytest | `cd host && pytest` |
-| Host em Rust | cargo | `cd host-rs && cargo test` |
+| Host | cargo | `cd host && cargo test` |
+| Casos compartilhados | os geradores | `python conformance/make_<suíte>_cases.py` (o CI falha se o TSV mudar) |
 
 - **Casos compartilhados do formato (`conformance/`):** `make_line_cases.py` escreve à mão o
   esperado de cada linha (wire-format §1) e gera `line_cases.tsv`, lido por `test_conformance` (C++,
-  parser + ida e volta pelo formatter) e por `host/tests/test_conformance.py` (Python,
-  `assume_log=True`). Nenhum parser é o oráculo. Mudou o formato: edite o gerador, gere o TSV
-  de novo e faça todos os lados passarem no mesmo commit. O host em Rust lê os mesmos arquivos.
-  As suítes `classify`, `stream`, `frame` e `session` (#96) são só dos hosts: classificação ao
+  parser + ida e volta pelo formatter) e pelos testes do `logcat-wire` (Rust). Nenhum parser é o
+  oráculo. Mudou o formato: edite o gerador, gere o TSV de novo e faça todos os lados passarem
+  no mesmo commit; o job `conformance` do CI falha se um TSV não for o que o gerador escreve.
+  As suítes `classify`, `stream`, `frame` e `session` (#96) são só do host: classificação ao
   vivo, continuidade do `seq`, blocos e arquivo de sessão.
   `filter`, `screen` e `pipeline` (#97) também: filtros, linha na tela e o caminho inteiro, com
-  o texto dos avisos e do resumo, que é o mesmo nos dois hosts.
-  `replay` e `save` (#99) também: um arquivo até a tela, e o que o `--save` grava (cada host
-  ainda reproduz o que gravou e confere que mostra o mesmo que ao vivo). Com os dois iguais
-  nos dois hosts, uma sessão gravada por um é lida igual pelo outro.
-  Exceção: `restart` (#98) só o host em Rust roda, porque o Python está congelado e o reinício
-  nasceu no Rust (ADR-014 §3). O pytest confere só o gerador e a contagem.
+  o texto dos avisos e do resumo.
+  `replay` e `save` (#99): um arquivo até a tela, e o que o `--save` grava. `restart` (#98) e
+  `exchange` (#101): reinícios e a troca do console.
+  Até a v0.4.0 o host Python lia os mesmos casos; por isso uma sessão gravada por ele é lida
+  igual pelo host em Rust.
 - Sanitizers rodam no CI (Linux); o MinGW do Windows não tem o runtime. Teste que existe para
   pegar leitura fora do buffer, `bool` inválido ou corrida de dados só prova algo sob eles.
 
 - Nome do teste descreve o comportamento: `test_ring_buffer_overwrites_oldest_when_full`.
 - Bug corrigido → teste que reproduz o bug entra no mesmo commit.
-- Fixtures de log compartilhadas em `host/tests/fixtures/` e usadas pelos dois lados para
-  garantir que formatter (C++) e parser (Python) concordam. Entram com o parser Python (#20);
-  até lá os testes C++ usam linhas embutidas no próprio teste.
+- Capturas reais da placa em `host/tests/fixtures/` (boots, resets pelas duas portas): o
+  `replay` as lê, e o CI do release as usa como teste de fumaça dos binários.
 
 ## 6. Documentação
 

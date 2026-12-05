@@ -53,6 +53,16 @@ rede) que o Python não teria.
 4. Instala e roda num PC sem Python.
 5. Um reset pelo botão é contado em `restarts` tanto pela UART quanto pela USB-Serial-JTAG (RH-7).
 
+### Evidências (v0.5.0, #102)
+
+| # | Status | Evidência |
+|---|--------|-----------|
+| 1 | ✅ | Os testes do host leem todas as suítes de `conformance/` (job `host` do CI, Linux e Windows), e o job `conformance` confere que cada TSV é o que o gerador escreve. O `logcat-wire` também compila `no_std` para RISC-V |
+| 2 | ✅ | `ports` e `stream` (#97, PR #125), reinícios (#98, PR #126), cores, `--save` e `replay` (#99, PR #127), `tui` (#100, PR #128), `shell` e `dump` (#101, PR #129). Na placa: `shell info`, `--json stats`, `log tail`, `reboot` e o pipe; `dump` gravou 7 arquivos com CRC certo, byte a byte iguais ao `log dump` do shell Python |
+| 3 | ✅ | PR #127: o Python gravou com `--save` pela CH340K e o Rust pela nativa, ao mesmo tempo; cada arquivo, reproduzido pelos dois hosts (puro, `--time`, `*:W`), deu stdout idêntico byte a byte nos seis casos, e avisos e resumo iguais, menos os de reinício. As suítes `replay` e `save` rodaram nos dois hosts até a v0.4.0 |
+| 4 | ✅ | O `.exe` importa só DLLs do Windows (`kernel32`, `advapi32`, `user32`, `setupapi`, `cfgmgr32`, `ntdll`, `bcryptprimitives`): o runtime de C vai dentro (`host/.cargo/config.toml`). Rodou com o PATH só com `C:\Windows\System32` e `C:\Windows`, sem nenhum Python: `--version`, `ports`, `replay`. Os pacotes do release são testados em runners do Windows, do Linux e do macOS |
+| 5 | ✅ | 05/dez/2026, ESP32-C3, demo `v0.4.0-72`, o binário 0.5.0 lendo as duas portas ao mesmo tempo e o botão RESET apertado uma vez. CH340K: `restart #1 · POWERON`, pela linha `rst:0x1 (POWERON)` da ROM (o C3 dá POWERON para o pino EN, `hardware.md`). USB-Serial-JTAG: a porta caiu e voltou, `restart #1 · boot 0156 seq 001880 -> boot 0157 seq 000108`. As duas sessões terminam com `restarts 1`. Antes, na #98 (PR #126), o mesmo pelo RTS da CH340K, que aciona o mesmo pino |
+
 ## 7. Questões abertas
 
 - Se o `logcat-wire` fica compilável em `no_std` + `alloc` para servir ao crate do ADR-011
